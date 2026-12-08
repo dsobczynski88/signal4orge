@@ -1,0 +1,6 @@
+bar,result,passed
+1. Pooled AUC >= 0.75 and no non-crash quarter below 0.65,AUC 0.823; lowest non-crash quarter 0.783,True
+2. Riskiest tenth's hit rate >= 30%,37.0%,True
+3. Brier skill > 0,+0.148,True
+4. Spread cut >= 25% and log growth down <= 0.2 pp per quarter,spread cut 28.7%; log growth change +0.40 pp,True
+5. B3 beats B2 on mean per-quarter AUC (keeps size features; does not block go),B3 0.828 vs B2 0.827,True

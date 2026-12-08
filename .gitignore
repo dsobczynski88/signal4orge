@@ -21,6 +21,9 @@ wheels/
 # Runtime logs
 logs/
 
+# Derived research data (Parquet built from the signalforge3 CSV dumps)
+data/
+
 # Promoted weights. models/champion/.gitkeep stays tracked.
 models/champion/*
 !models/champion/.gitkeep
