@@ -52,4 +52,18 @@ Local Postgres 16 comes from [docker-compose.yml](docker-compose.yml). Jobs and 
 
 ## Where it stands
 
-The classes and call order are in place; the stage and route bodies still raise `NotImplementedError`. The console script `signal4orge` currently only prints a hello line.
+Train and score run from the derived files the landmine study built. Postgres, extract, mature, and the read API are still unimplemented.
+
+```bash
+uv run signal4orge train
+uv run signal4orge score
+```
+
+`train` fits the frozen B4 model (39 filing-date features, probability of finishing in the worst 10% of the quarter) on labeled quarters before Q3 2026. The newest of those quarters is held out and checked. The first successful train is saved as the champion under `models/champion/`. A later train replaces it only when rank correlation, precision, and the median-return gap are all strictly better.
+
+`score` loads that champion, does not refit, and writes a ranking of the fresh Q3 2026 names:
+
+- `data/scores/2026Q3.csv` — rank, ticker, score, weak flag, highest score first
+- `data/scores/2026Q3.parquet` — the same scores plus the feature snapshot, model version, and as-of time, with the realized return left empty
+
+The weak flag marks the riskiest fifth. A higher score is a weaker name. The end-to-end path is written up in [reports/control_flow.md](reports/control_flow.md).
