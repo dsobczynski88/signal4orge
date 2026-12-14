@@ -1,4 +1,10 @@
-"""Build the two-page landmine HTML report from the champion and the Q3 score file.
+"""Build landmine report v2 from the champion and the Q3 score file.
+
+Version 2 scores every current top-10 holding as weight / rank. Rank 1 is the
+weakest name. A weak-flag holding is multiplied by 5, the riskiest fifth.
+The published table is that sum times 10,000, so 1 point is one basis point of
+the ETF placed in the single weakest stock. The v1 file, landmine_report.html,
+is the flag-only draft and is left as it was.
 
 Holdings are the State Street Select Sector SPDR top 10 as of 11 Dec 2026
 (published weights, via stockanalysis.com / Finnhub, checked 14 Dec 2026).
@@ -20,7 +26,11 @@ REPO = Path(__file__).resolve().parents[1]
 SCORES = REPO / "data" / "scores" / "2026Q3.csv"
 SECTORS = Path(r"C:\Users\dsobc\Desktop\signalforge3\notebooks\_yahoo_sector_cache.csv")
 CHAMPION = REPO / "models" / "champion" / "model.joblib"
-OUT = REPO / "research" / "landmine_report.html"
+OUT = REPO / "research" / "landmine_report_v2.html"
+# A flagged name is the riskiest fifth, so it counts five times its inverse rank.
+FLAG_MULTIPLIER = 5
+# 1 displayed point = one basis point of the ETF in the rank-1 name.
+POINT_SCALE = 10_000
 
 # ticker, name, weight as a fraction of the ETF. Top 10 lines as of 11 Dec 2026.
 HOLDINGS: dict[str, tuple[str, list[tuple[str, str, float]]]] = {
@@ -204,8 +214,18 @@ def quarter_flags(frame: pd.DataFrame, model, iso, spec: ModelSpec, quarter: str
     rows = frame.loc[(frame["now_q"] == quarter_index(quarter)) & frame["fresh_at_a"].fillna(False)].copy()
     rows["score"] = predict(model, iso, spec, rows)
     rows["weak_flag"] = flag_riskiest_fifth(rows["score"]).to_numpy()
-    rows["key"] = rows["ticker"].map(canon)
-    grouped = rows.groupby("key", as_index=False).agg(score=("score", "max"), weak_flag=("weak_flag", "max"))
+    rows["ticker"] = rows["ticker"].where(rows["ticker"].notna(), rows["cik"]).astype(str)
+    return _ranked(rows)
+
+
+def _ranked(rows: pd.DataFrame) -> pd.DataFrame:
+    """Rank 1 is the highest score. Ties break by ticker, matching the Q3 score file."""
+    ordered = rows.sort_values(["score", "ticker"], ascending=[False, True], kind="mergesort").copy()
+    ordered["rank"] = range(1, len(ordered) + 1)
+    ordered["key"] = ordered["ticker"].map(canon)
+    grouped = ordered.groupby("key", as_index=False).agg(
+        score=("score", "max"), weak_flag=("weak_flag", "max"), rank=("rank", "min")
+    )
     return grouped.set_index("key")
 
 
@@ -220,6 +240,7 @@ def q3_flags(path: Path) -> pd.DataFrame:
 
 
 def landmine(flags: pd.DataFrame, names: list[tuple[str, str, float]]) -> tuple[float, list[dict]]:
+    """Sum weight / rank, times 5 when the holding is flagged. Scale to display points."""
     rows = []
     total = 0.0
     for ticker, name, weight in names:
@@ -227,16 +248,20 @@ def landmine(flags: pd.DataFrame, names: list[tuple[str, str, float]]) -> tuple[
         hit = flags.loc[key] if key in flags.index else None
         flagged = bool(hit["weak_flag"]) if hit is not None else False
         score = float(hit["score"]) if hit is not None else None
-        if flagged:
-            total += weight
+        rank = int(hit["rank"]) if hit is not None else None
+        multiplier = FLAG_MULTIPLIER if flagged else 1.0
+        points = 0.0 if rank is None else weight * (1.0 / rank) * multiplier * POINT_SCALE
+        total += points
         rows.append(
             {
                 "ticker": ticker,
                 "name": name,
                 "weight": weight,
                 "score": score,
+                "rank": rank,
                 "flagged": flagged,
                 "in_file": hit is not None,
+                "points": points,
             }
         )
     return total, rows
@@ -293,7 +318,7 @@ def render(board: list[dict], top: pd.DataFrame) -> str:
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Landmine report, Q3 2026</title>
+<title>Landmine report v2, Q3 2026</title>
 <style>
   body {{ font: 15px/1.45 Georgia, "Times New Roman", serif; color: #1c1917; background: #faf8f5; margin: 0; }}
   main {{ max-width: 760px; margin: 0 auto; padding: 28px 22px 48px; }}
@@ -312,15 +337,15 @@ def render(board: list[dict], top: pd.DataFrame) -> str:
 </head>
 <body>
 <main>
-<p class="kicker">Landmine report · 14 December 2026 · preliminary</p>
+<p class="kicker">Landmine report v2 · 14 December 2026 · preliminary</p>
 <h1>Where the model sees the weak spots</h1>
-<p>A higher score means a larger chance of finishing in the worst 10% of the quarter. The weak flag is the riskiest fifth of that quarter. This note uses the saved champion, fit through Q1 2026. It does not refit, and it does not claim those flags came true.</p>
+<p>A higher model score means a larger chance of finishing in the worst 10% of the quarter. Rank 1 is the weakest name. The weak flag is the riskiest fifth of that quarter. This note uses the saved champion, fit through Q1 2026. It does not refit, and it does not claim those flags came true.</p>
 
 <h2>Sector ETFs</h2>
-<p>Each score is the share of the ETF sitting in flagged names, using today's top 10 holdings. A holding counts only when the model flagged it. Names missing from that quarter add nothing. The holdings list is State Street's top 10 as of 11 December 2026, applied unchanged to every quarter, so this is today's large positions looked up in older scores.</p>
+<p>Version 2 scores every name in today's top 10, not only the flagged ones. A holding adds its portfolio weight divided by its rank. A flagged holding counts five times, because the flag is the riskiest fifth. The table shows that sum times 10,000: a score of 1 is one basis point of the ETF placed in the single weakest stock. Names missing from that quarter add nothing. The holdings are State Street's top 10 as of 11 December 2026, applied unchanged to every quarter, so these are today's large positions looked up in older ranks.</p>
 {etf_table(board)}
 <p>{html.escape(shift)}</p>
-<p class="note">Flagged holdings in Q3, and only those: {flagged_line(board)}</p>
+<p class="note">{flagged_line(board)}</p>
 
 <h2>The weakest names this quarter</h2>
 <p>The top 15 of 4,764 fresh Q3 2026 names. Rank 1 is the weakest. The full riskiest fifth runs to rank 951, ZURA, at 0.182. The next name, AADX, at 0.160, is the first one left unflagged. Sector is the Yahoo label when we have it.</p>
@@ -336,27 +361,40 @@ def render(board: list[dict], top: pd.DataFrame) -> str:
 """
 
 
+def _points(board: list[dict], etf: str, quarter: str) -> str:
+    row = next(item for item in board if item["etf"] == etf)
+    return f"{row['scores'][quarter]:.1f}"
+
+
 def _shift_sentence(board: list[dict]) -> str:
+    q3_scores = sorted(row["scores"]["2026Q3"] for row in board)
+    low, high_pack = q3_scores[0], q3_scores[-2]
     return (
-        "Where the top holdings are in the file, ten of the eleven sectors stayed outside the riskiest fifth in every quarter shown. "
-        "Technology is the exception. AMD, Micron, and Intel are flagged in Q3, so XLK's landmine score is 10%, "
-        "up from 0% in Q2 and 6% in Q1, when Micron and Intel were flagged. "
-        "Staples touched 4% in Q1, on Target alone, and has been 0% since. "
-        "A zero is not a clean bill of health when a large holding is missing. "
-        "NextEra, Southern, Berkshire, Visa, and Citigroup are not in the Q3 fresh file, so those weights add nothing. "
-        "Alphabet Class A is scored with the Class C line, the share that is in the file."
+        f"Technology stands apart. XLK is {_points(board, 'XLK', '2026Q3')} in Q3, "
+        f"up from {_points(board, 'XLK', '2026Q2')} in Q2. "
+        f"It was {_points(board, 'XLK', '2026Q1')} in Q1, when Micron and Intel were flagged. "
+        "AMD joins them in Q3, and those three are the only flagged top-10 holdings this quarter. "
+        f"Staples reached {_points(board, 'XLP', '2026Q1')} in Q1, on Target alone, and is {_points(board, 'XLP', '2026Q3')} in Q3. "
+        f"The other sectors sit between {low:.1f} and {high_pack:.1f} in Q3. "
+        f"Financials are the lowest, at {_points(board, 'XLF', '2026Q3')}, and utilities are {_points(board, 'XLU', '2026Q3')}. "
+        "About a quarter of each of those top 10s is missing from the fresh file, including Berkshire, Visa, Citigroup, NextEra, and Southern, so those weights add nothing. "
+        f"Industrials are fully scored and sit at {_points(board, 'XLI', '2026Q3')}. "
+        "Alphabet Class A uses the Class C rank, the line that is in the file."
     )
 
 
 def _tape_sentence(board: list[dict]) -> str:
-    del board
     return (
-        "That pattern does not line up with a story that says the year's winning sector is the risky one. "
-        "Energy led the year, up about 30%, and then fell about 10% over the past month, but Exxon, Chevron, and the other large XLE holdings were not in the riskiest fifth in any of these quarters. "
-        "The same is true of the big banks, the big drugmakers, and Apple, Microsoft, and Nvidia. "
-        "The flags inside XLK are the smaller chip names, which fits a tape worried about AI financing better than a blanket technology warning. "
-        "The weakest fifteen names in the whole quarter are small stocks, not the index heavyweights. "
-        "A December selloff in technology and financials can happen while those sectors' largest holdings still sit outside the model's riskiest fifth."
+        "Technology is the sector that stands apart on this scoring. "
+        f"XLK is {_points(board, 'XLK', '2026Q3')} in Q3, and the other ten sectors sit between "
+        f"{_points(board, 'XLF', '2026Q3')} and {_points(board, 'XLY', '2026Q3')}. "
+        "Intel, Micron, and AMD are the flagged holdings that lift XLK. "
+        "Apple, Microsoft, and Nvidia are in the same top 10 and sit much farther down the ranking, so their large weights add little. "
+        f"Energy led the year and then fell about 10% over the past month. XLE is {_points(board, 'XLE', '2026Q3')}, "
+        "in the middle of the pack, with Exxon and Chevron near the bottom of the Q3 list. "
+        f"Financials have the lowest Q3 score, {_points(board, 'XLF', '2026Q3')}, while the sector was down about 8% over the past month. "
+        "About a quarter of the XLF top 10 is missing from the fresh file, including Berkshire, Visa, and Citigroup, so part of that low score is unscored weight. "
+        "The weakest fifteen names in the quarter are small stocks."
     )
 
 
@@ -364,12 +402,13 @@ def etf_table(board: list[dict]) -> str:
     head = "".join(f"<th class=\"num\">{html.escape(quarter)}</th>" for quarter in HISTORY)
     body = []
     for row in board:
-        cells = "".join(
-            f"<td class=\"num\">{row['scores'][quarter]:.0%}</td>" for quarter in HISTORY
-        )
-        shade = " class=\"high\"" if row["scores"]["2026Q3"] > 0 else ""
+        cells = []
+        for quarter in HISTORY:
+            value = row["scores"][quarter]
+            shade = " high" if value >= 4 else ""
+            cells.append(f"<td class=\"num{shade}\">{value:.1f}</td>")
         body.append(
-            f"<tr{shade}><td>{html.escape(row['etf'])}</td><td>{html.escape(row['label'])}</td>{cells}</tr>"
+            f"<tr><td>{html.escape(row['etf'])}</td><td>{html.escape(row['label'])}</td>{''.join(cells)}</tr>"
         )
     return (
         "<table><thead><tr><th>ETF</th><th>Sector</th>"
@@ -384,7 +423,11 @@ def flagged_line(board: list[dict]) -> str:
     bits = []
     missing = []
     for row in board:
-        names = [f"{item['ticker']} {item['weight']:.0%}" for item in row["detail"] if item["flagged"]]
+        names = [
+            f"{item['ticker']} rank {item['rank']} ({item['points']:.1f} pts)"
+            for item in row["detail"]
+            if item["flagged"]
+        ]
         if names:
             bits.append(f"{row['etf']}: {', '.join(names)}")
         for item in row["detail"]:
@@ -392,7 +435,9 @@ def flagged_line(board: list[dict]) -> str:
                 missing.append(f"{item['ticker']} ({row['etf']})")
     flagged = "; ".join(bits) if bits else "none of the top holdings were flagged"
     absent = ", ".join(missing) if missing else "none"
-    return html.escape(f"{flagged}. Not in the Q3 fresh file, so they add zero: {absent}.")
+    return html.escape(
+        f"Flagged Q3 holdings, counted at 5x: {flagged}. Not in the Q3 fresh file, so they add zero: {absent}."
+    )
 
 
 def top_table(top: pd.DataFrame) -> str:
