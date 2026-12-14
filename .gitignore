@@ -21,8 +21,15 @@ wheels/
 # Runtime logs
 logs/
 
+# Derived research data (Parquet built from the signalforge3 CSV dumps).
+# Anchored so src/signal4orge/data stays tracked.
+/data/
+
 # Promoted weights. models/champion/.gitkeep stays tracked.
 models/champion/*
 !models/champion/.gitkeep
+
+# Challenger weights written by the train job.
+models/challenger/
 
 # Alembic revisions are source. alembic/ stays tracked.
