@@ -10,6 +10,7 @@ authors = [
 dependencies = [
     "alembic>=1.20.1",
     "duckdb>=2.0.1",
+    "httpx>=0.29.0",
     "matplotlib>=3.9",
     "numpy>=2.1",
     "pandas>=2.2",
@@ -17,6 +18,7 @@ dependencies = [
     "scikit-learn>=1.6",
     "scipy>=1.18.1",
     "seaborn>=0.13",
+    "yfinance>=1.8.0",
 ]
 
 [project.scripts]
