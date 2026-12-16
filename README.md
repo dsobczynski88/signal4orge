@@ -52,9 +52,10 @@ Local Postgres 16 comes from [docker-compose.yml](docker-compose.yml). Jobs and 
 
 ## Where it stands
 
-Train and score run from the derived files the landmine study built. Postgres, extract, mature, and the read API are still unimplemented.
+Train and score run from the derived files the landmine study built. Extract calls EDGAR and Yahoo for one post quarter and writes `data/raw/2026Q3/panel.parquet`, `bars.parquet`, and `shares.parquet`. A different quarter gets its own folder. It needs `SEC_EDGAR_USER_AGENT` and an existing `data/derived/panel.parquet` to know which companies to fetch. Postgres, mature, and the read API are still unimplemented.
 
 ```bash
+uv run signal4orge extract --quarter 2026Q3
 uv run signal4orge train
 uv run signal4orge score
 ```
