@@ -1,12 +1,11 @@
 class ExtractPipeline:
-    """Append landing rows and build the feature panel."""
+    """Call EDGAR and Yahoo for one post quarter and write that quarter's files."""
 
-    def run(self) -> None:
-        """Run ingestion, then transformation.
+    def run(self, quarter: str, *, limit: int | None = None, force: bool = False) -> None:
+        """Fetch the quarter into ``data/raw/<quarter>/``, including the nowcast feature panel.
 
-        Startup calls ``configure_logging``. The stage order is
-        ``DataIngestion.initiate_data_ingestion``, then
-        ``DataTransformation.initiate_data_transformation``. This runner does not
-        train, score, mature, or call the read API.
+        This runner does not train, score, mature, or call the read API.
         """
-        raise NotImplementedError
+        from signal4orge.extract.run import extract_quarter
+
+        extract_quarter(quarter, limit=limit, force=force)

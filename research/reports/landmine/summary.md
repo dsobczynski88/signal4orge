@@ -22,7 +22,7 @@ Go requires bars 1 to 4. Bar 5 decides only whether the size and liquidity featu
 
 - **Rows:** one company and nowcast quarter each, with features as of TimePoint A (the filing date or the quarter start, whichever is later).
 - **Target:** whether the return from A to the end of the nowcast quarter falls in the worst 10% of that quarter's names.
-- **Protocol:** the target, model ladder, hyperparameters, and bars were fixed in [PROTOCOL.md](../../research/landmine/PROTOCOL.md) before any fit. Screening covered 2014-2023; 2024-2025 stayed sealed until the frozen model was recorded.
+- **Protocol:** the target, model ladder, hyperparameters, and bars were fixed in [PROTOCOL.md](../../landmine/PROTOCOL.md) before any fit. Screening covered 2014-2023; 2024-2025 stayed sealed until the frozen model was recorded.
 
 ## Data fixes that changed the inputs
 

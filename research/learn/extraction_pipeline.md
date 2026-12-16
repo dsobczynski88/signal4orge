@@ -25,7 +25,7 @@ flowchart LR
 
 ## Which of the 39 columns come from where
 
-Do not rebuild the panel from prices alone. Twelve fundamentals and the filing fields exist only because signalforge3 parsed EDGAR. The frozen list is in [reports/landmine/frozen_model.json](../../reports/landmine/frozen_model.json).
+Do not rebuild the panel from prices alone. Twelve fundamentals and the filing fields exist only because signalforge3 parsed EDGAR. The frozen list is in [research/reports/landmine/frozen_model.json](../reports/landmine/frozen_model.json).
 
 **Yahoo bars** (`market_daily_bars`, `adjusted = false`). Equity lookback is 420 calendar days through A. `SPY` uses the same window. `^VIX` uses 10 calendar days.
 
@@ -140,52 +140,40 @@ Nvidia on 1 July 2021 had a market cap of about $500 billion. Rebuilding the cap
 
 ## The batch, in order
 
-Use this when you want the whole universe current, not one ticker.
-
-From signalforge3, post quarters covering the filings that date the nowcast you care about. For a 2026Q4 nowcast, the post quarter is 2026Q3.
+Use this when you want the universe already in `panel.parquet` current for one post quarter. For a 2026Q4 nowcast, the post quarter is 2026Q3. Set `SEC_EDGAR_USER_AGENT` to a real contact string first.
 
 ```powershell
-uv run python -m src.etl.pipeline --from-cik-ticker --from-quarter 2026Q3 --to-quarter 2026Q3
-uv run python -m src.etl.backfill_indexes --symbols SPY,^VIX
-uv run python -m src.features.panel --from-cik-ticker --from-quarter 2026Q3 --to-quarter 2026Q3
-python scripts/export_postgres_csvs.py
-```
-
-`--from-cik-ticker` walks CIKs already in `cik_ticker`. `--limit` caps that walk. The pipeline skips blobs and bars it has already landed unless you pass `--force-refetch`. The panel command skips a CIK-quarter that still has no periodic filing, which is what makes the daily run safe before every company has filed.
-
-From signal4orge:
-
-```powershell
-uv run python -m research.landmine.prepare
-uv run python -m research.landmine.labels
-uv run python -m research.landmine.size_features
+$env:SEC_EDGAR_USER_AGENT = "signal4orge you@email"
+uv run signal4orge extract --quarter 2026Q3
 uv run signal4orge score
 ```
 
-`prepare`, `labels`, and `size_features` rebuild the whole parquet from the CSV dumps. That full rebuild is the path to keep. A later session can narrow it to the CIKs whose A changed. This guide does not.
+`extract` calls EDGAR companyfacts and Yahoo from this repo. It writes that quarter's rows to `data/raw/2026Q3/panel.parquet`, `bars.parquet`, and `shares.parquet`, then `data/raw/2026Q3/quarterly_feature_panel_4_2026.parquet`. That last file is one row per company for the 2026Q4 nowcast: the 39 columns B4 reads, with `fresh_at_a` marking names whose last close is within 7 days of TimePoint A. The historical files in `data/derived/` are not rewritten, and `signal4orge score` still reads those derived files rather than this quarter file. `--limit 1` tries a single CIK. `--force` replaces that quarter's folder. A company with no periodic filing is skipped.
+
+`prepare` is still the way to rebuild `panel.parquet`, `bars.parquet`, and `shares_facts.parquet` from the old signalforge3 CSV dumps. Extract does not read those dumps.
+
+Postgres, news, sentiment, Polygon, sectors, and a second set of feature formulas were not ported. The 29 panel formulas in `src/signal4orge/extract/features/` are the signalforge3 formulas, copied rather than rewritten. The 10 size columns stay in `research/landmine/size_features.py`.
 
 ## Cadence: ready on the day TimePoint A is known
 
-TimePoint A is per company. One quarter-end batch is late for a company that filed on the first day of the quarter, and it is early for a company that has not filed yet. The tools above are still batch tools. Run the batch on a schedule, and let the panel job's skip rule decide who is ready.
+TimePoint A is per company. One quarter-end batch is late for a company that filed on the first day of the quarter, and it is early for a company that has not filed yet. The tools above are still batch tools. Run the batch on a schedule. A company that has not filed is skipped.
 
 **Each trading day, after the cash close.**
 
-1. Refresh Yahoo bars and land any new companyfacts for the post quarter that feeds the live nowcast. That is the `src.etl.pipeline --from-cik-ticker` line, plus `backfill_indexes` for `SPY` and `^VIX`.
-2. Rebuild panel rows. `src.features.panel` writes a row only when the periodic filing is already in. A company whose 10-Q arrives today gets a row on the next run. A company that has not filed is skipped, and its old row is left alone.
-3. Export the three dumps and rerun `prepare`, `labels`, and `size_features`. This rewrites all of `data/derived/`. It is the simple path, and it is idempotent given the same CSVs.
-4. Score the nowcast quarter once `fresh_at_a` is true for the names whose A has been reached. Until `SCORE_QUARTER` points at that nowcast quarter, `signal4orge score` will keep writing the quarter named in `spec.py`.
+1. Run `signal4orge extract --quarter` for the post quarter that feeds the live nowcast. That calls EDGAR and Yahoo, including `SPY` and `^VIX`. A company whose 10-Q is already in gets a row. A company that has not filed is skipped, and its old row is left alone.
+2. Score the nowcast quarter once `fresh_at_a` is true for the names whose A has been reached. Until `SCORE_QUARTER` points at that nowcast quarter, `signal4orge score` will keep writing the quarter named in `spec.py`.
 
 **What "the day A is known" means in this batch.**
 
 - The nowcast quarter has started, and the periodic filing is dated on or before today. Then A is the filing date if the filing was after the quarter start, or the quarter start if the filing was early.
-- The next morning's panel run is the first run that can see that filing. The score the morning after that, once the export and the three derived commands have finished, is the first score that includes the name.
+- The next morning's `extract` run is the first run that can see that filing. The score after that run finishes is the first score that includes the name.
 - A name with no bar within 7 days of A stays out via `fresh_at_a`, even if the panel row exists. The daily bar refresh is what keeps that from happening on ordinary names.
 
 No Task Scheduler entry, cron job, or per-CIK worker is part of this repo. The cadence above is the command list and the trigger. Wire it to a scheduler in a later session if you want it to run unattended. When you do, keep one run at a time: the export and the parquet rebuild are full-table writes, and two overlapping runs will tear `data/derived/`.
 
 ## What a later session should not invent
 
-- A second implementation of the 29 panel columns inside signal4orge. The formulas live in signalforge3 `src/features/` and are documented in `signalforge3/docs/feature-panel.md`.
+- A rewritten set of the 29 panel columns. The copy in `src/signal4orge/extract/features/` is the signalforge3 formulas. They are documented in `signalforge3/docs/feature-panel.md`.
 - A yfinance-only subset trained as if it were B4. Dropping the EDGAR columns is a new model. The ablation says the filing overlay is worth about 0.01 of mean quarter AUC, and book-to-market is only safe after the split correction.
 - News or sentiment inside the 39. That is a new protocol.
 - Scoring a name from bars dated after A. Every price feature and both labels' endpoints are defined as the last close on or before a known date. The forward return uses the quarter-end close only as a label, after the quarter is over.

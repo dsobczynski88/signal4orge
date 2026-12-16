@@ -8,9 +8,9 @@ The lab is three notebooks in [notebooks/](notebooks/):
 2. [02_ladder_what_worked.ipynb](notebooks/02_ladder_what_worked.ipynb) loads the saved screening and confirmation tables.
 3. [03_refit_one_year.ipynb](notebooks/03_refit_one_year.ipynb) refits B0 and B4 for 2023 only and compares them with the saved quarter AUCs.
 
-The existing artifact browser, [notebooks/landmine_explore.ipynb](../../notebooks/landmine_explore.ipynb), still opens the figures and the latest-quarter scores. This guide does not repeat it.
+The existing artifact browser, [research/notebooks/landmine_explore.ipynb](../notebooks/landmine_explore.ipynb), still opens the figures and the latest-quarter scores. This guide does not repeat it.
 
-The protocol was written before any fit. The record is [research/landmine/PROTOCOL.md](../landmine/PROTOCOL.md), the build note is [reports/b4_build.md](../../reports/b4_build.md), and the verdict is [reports/landmine/summary.md](../../reports/landmine/summary.md). The numbers below are those published tables, rounded the same way the summary rounds them.
+The protocol was written before any fit. The record is [research/landmine/PROTOCOL.md](../landmine/PROTOCOL.md), the build note is [research/reports/b4_build.md](../reports/b4_build.md), and the verdict is [research/reports/landmine/summary.md](../reports/landmine/summary.md). The numbers below are those published tables, rounded the same way the summary rounds them.
 
 ```mermaid
 flowchart TD
@@ -82,7 +82,7 @@ Three signalforge3 dumps feed the study. The path used here is `C:\Users\dsobc\D
 
 The return is the last close on or before the nowcast quarter end, divided by the last close on or before A, minus one. Only two statuses keep a target: `ok` (the horizon is complete) and `ended_early` (trading stopped inside the horizon, so the return runs to the last close). Everything else is dropped: no bars, a price at A more than 7 days old, an unfinished horizon, a split-adjustment break inside the horizon, a download hole, or a download window that ended before the quarter did.
 
-On the rows where both the stored return and the rebuilt return exist, they agree. The rebuild still drops 6,854 stored labels. 3,060 of them are 2022Q3 and 2022Q4. About 2,000 tickers have no bars from mid-June 2022, so the stored "zero" return is a hole, and the price features at A are missing too. The audit is [reports/landmine/label_audit.md](../../reports/landmine/label_audit.md). After the drop, 147,940 rows carry a usable label. Notebook 01 prints the status counts from `labels.parquet` when that file is present.
+On the rows where both the stored return and the rebuilt return exist, they agree. The rebuild still drops 6,854 stored labels. 3,060 of them are 2022Q3 and 2022Q4. About 2,000 tickers have no bars from mid-June 2022, so the stored "zero" return is a hole, and the price features at A are missing too. The audit is [research/reports/landmine/label_audit.md](../reports/landmine/label_audit.md). After the drop, 147,940 rows carry a usable label. Notebook 01 prints the status counts from `labels.parquet` when that file is present.
 
 ### The split leak
 
@@ -165,7 +165,7 @@ VIX regime at A does not break the ranking. AUC is 0.803 below 15, 0.831 between
 
 These are two uses of one specification.
 
-The study's B4 is a stack of walk-forward fits, one per test year, plus the frozen feature list. `reports/landmine/tables/latest_scores.csv` is another study fit: every labeled quarter before 2026Q3, including Q2 2026.
+The study's B4 is a stack of walk-forward fits, one per test year, plus the frozen feature list. `research/reports/landmine/tables/latest_scores.csv` is another study fit: every labeled quarter before 2026Q3, including Q2 2026.
 
 `uv run signal4orge train` loads the derived frame, holds out the newest labeled quarter before the score quarter, and fits B4 once. On the current files the score quarter is 2026Q3, the holdout is Q2 2026 (4,846 stocks), and the fit runs through Q1 2026 (142,575 stocks, 64 quarters). The calibration window inside that fit is Q2 2025 through Q1 2026. The holdout numbers are rank correlation 0.201 against the negative forward return, precision 30.2% on the riskiest fifth, and a median-return gap of 12.4 percentage points. All three must be strictly better before a later challenger replaces the file.
 
@@ -193,8 +193,8 @@ Changing `max_iter` or the feature list inside `spec.py` and rerunning `signal4o
 | Question | Place |
 |---|---|
 | The rules, written first | [research/landmine/PROTOCOL.md](../landmine/PROTOCOL.md) |
-| The build narrative this guide compresses | [reports/b4_build.md](../../reports/b4_build.md) |
-| Screening and confirmation tables | [reports/landmine/summary.md](../../reports/landmine/summary.md) and `reports/landmine/tables/` |
-| Frozen feature list | [reports/landmine/frozen_model.json](../../reports/landmine/frozen_model.json) |
+| The build narrative this guide compresses | [research/reports/b4_build.md](../reports/b4_build.md) |
+| Screening and confirmation tables | [research/reports/landmine/summary.md](../reports/landmine/summary.md) and `research/reports/landmine/tables/` |
+| Frozen feature list | [research/reports/landmine/frozen_model.json](../reports/landmine/frozen_model.json) |
 | How to rebuild a row from Yahoo and EDGAR | [extraction_pipeline.md](extraction_pipeline.md) |
 | One fold, actually fit | [notebooks/03_refit_one_year.ipynb](notebooks/03_refit_one_year.ipynb) |

@@ -2,12 +2,21 @@ import argparse
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Run ``train`` or ``score``. ``train`` fits and may promote a champion. ``score`` ranks Q3 2026."""
-    parser = argparse.ArgumentParser(description="Train the champion, or rank fresh Q3 2026 names with it.")
+    """Run ``extract``, ``train``, or ``score``."""
+    parser = argparse.ArgumentParser(description="Extract one post quarter, train the champion, or rank fresh names.")
     commands = parser.add_subparsers(dest="command", required=True)
+    extract = commands.add_parser("extract", help="Call EDGAR and Yahoo and fill the 39 features for one post quarter.")
+    extract.add_argument("--quarter", required=True, help="Post quarter, for example 2026Q3.")
+    extract.add_argument("--limit", type=int)
+    extract.add_argument("--force", action="store_true")
     commands.add_parser("train", help="Fit on completed quarters before Q3 2026 and promote the champion if it clears.")
     commands.add_parser("score", help="Score fresh Q3 2026 names with the champion. Does not refit.")
     args = parser.parse_args(argv)
+    if args.command == "extract":
+        from signal4orge.pipeline.extract_pipeline import ExtractPipeline
+
+        ExtractPipeline().run(args.quarter, limit=args.limit, force=args.force)
+        return
     if args.command == "train":
         from signal4orge.pipeline.train_pipeline import TrainPipeline
 

@@ -84,4 +84,4 @@ Recorded by `run_study.py --stage screen` on 2026-12-07T22:31:47-06:00, before t
 - Screening mean per-quarter AUC: B2 0.7847, B3 0.7879. By the selection rule, the frozen model is **B4 built on B3**.
 - Kind: `hgb` with isotonic calibration on the last 4 training quarters.
 - Features (39): `dist_52w_high_pct`, `price_sma200_ratio`, `rel_volume_30d`, `price_3m_change_pct`, `beta`, `volatility_30d`, `vix_level`, `ret_1m`, `mom_12_1`, `idio_vol`, `filing_return`, `net_profit_margin`, `net_profit_margin_post`, `rev_accel_pct`, `gross_margin`, `operating_margin`, `yoy_revenue_growth`, `yoy_ni_growth`, `roa`, `accruals`, `debt_to_assets`, `book_to_market`, `earnings_yield`, `filing_delay_days`, `n_gaap_tags_present`, `filing_form_10q`, `filing_form_10k`, `filing_form_20f`, `filing_form_40f`, `log_dollar_volume_30d`, `log_dollar_volume_60d`, `log_dollar_volume_120d`, `log_amihud_60d`, `zero_volume_share_60d`, `dollar_volume_trend_60d`, `log_market_cap`, `log_price`, `price_under_5`, `turnover_60d`.
-- The full specification is in `reports/landmine/frozen_model.json`.
+- The full specification is in `research/reports/landmine/frozen_model.json`.

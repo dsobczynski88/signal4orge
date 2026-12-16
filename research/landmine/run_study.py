@@ -5,7 +5,7 @@ secondary targets, and permutation importance. It freezes the final model by the
 protocol's selection rule and records it in ``PROTOCOL.md``.
 
 ``--stage confirm`` scores the frozen model on 2024-2025 once, evaluates the go/no-go
-bars, scores the latest quarter, and writes ``reports/landmine/summary.md``.
+bars, scores the latest quarter, and writes ``research/reports/landmine/summary.md``.
 """
 
 import argparse
@@ -130,7 +130,7 @@ Recorded by `run_study.py --stage screen` on {frozen["frozen_at"]}, before the c
 - Screening mean per-quarter AUC: B2 {sel["B2_quarter_auc_mean"]:.4f}, B3 {sel["B3_quarter_auc_mean"]:.4f}. By the selection rule, the frozen model is **B4 built on {frozen["base"]}**.
 - Kind: `{spec["kind"]}` with isotonic calibration on the last {config.CALIBRATION_QUARTERS} training quarters.
 - Features ({len(spec["features"])}): {", ".join(f"`{f}`" for f in spec["features"])}.
-- The full specification is in `reports/landmine/frozen_model.json`.
+- The full specification is in `research/reports/landmine/frozen_model.json`.
 """
     PROTOCOL.write_text(head + section, encoding="utf-8")
 
@@ -487,7 +487,7 @@ Go requires bars 1 to 4. Bar 5 decides only whether the size and liquidity featu
 
 - **Rows:** one company and nowcast quarter each, with features as of TimePoint A (the filing date or the quarter start, whichever is later).
 - **Target:** whether the return from A to the end of the nowcast quarter falls in the worst 10% of that quarter's names.
-- **Protocol:** the target, model ladder, hyperparameters, and bars were fixed in [PROTOCOL.md](../../research/landmine/PROTOCOL.md) before any fit. Screening covered 2014-2023; 2024-2025 stayed sealed until the frozen model was recorded.
+- **Protocol:** the target, model ladder, hyperparameters, and bars were fixed in [PROTOCOL.md](../../landmine/PROTOCOL.md) before any fit. Screening covered 2014-2023; 2024-2025 stayed sealed until the frozen model was recorded.
 
 ## Data fixes that changed the inputs
 

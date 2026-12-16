@@ -1,6 +1,6 @@
 # How the frozen B4 model was built
 
-This is the use case for a revised model. It follows the landmine study from the signalforge3 tables to the specification that was frozen on 7 December 2026, then notes how the current train job applies that specification. The study record is [research/landmine/PROTOCOL.md](../research/landmine/PROTOCOL.md) and [reports/landmine/frozen_model.json](landmine/frozen_model.json). The protocol was written before any model was fit. The target, the windows, the hyperparameters, and the go/no-go bars were not changed after screening started.
+This is the use case for a revised model. It follows the landmine study from the signalforge3 tables to the specification that was frozen on 7 December 2026, then notes how the current train job applies that specification. The study record is [research/landmine/PROTOCOL.md](../landmine/PROTOCOL.md) and [research/reports/landmine/frozen_model.json](landmine/frozen_model.json). The protocol was written before any model was fit. The target, the windows, the hyperparameters, and the go/no-go bars were not changed after screening started.
 
 A revised model should copy that discipline: write the comparison down first, fit it only on the screening years, and look at the later years once.
 
@@ -141,7 +141,7 @@ The study's B4 is a specification plus a stack of walk-forward fits, one per tes
 
 `uv run signal4orge train` loads the derived frame, holds out the newest labeled quarter before Q3 2026, and fits B4 on everything older. On the current files the holdout is Q2 2026 (4,846 stocks) and the fit runs through Q1 2026 (142,575 stocks, 64 quarters). Q3 2026 is not in the fit. The champion's holdout numbers are rank correlation 0.201, precision 30.2% on the riskiest fifth, and a median-return gap of 12.4 percentage points.
 
-`uv run signal4orge score` loads that file and ranks the 4,764 fresh Q3 2026 names. It does not refit. The study file `reports/landmine/tables/latest_scores.csv` was fit on every labeled quarter before Q3, including Q2 2026, so it will not match this ranking.
+`uv run signal4orge score` loads that file and ranks the 4,764 fresh Q3 2026 names. It does not refit. The study file `research/reports/landmine/tables/latest_scores.csv` was fit on every labeled quarter before Q3, including Q2 2026, so it will not match this ranking.
 
 Promotion of a later challenger uses the three holdout numbers, and all three must be strictly better. Those three numbers are not the study's go/no-go bars. A revised model that is meant to replace this champion needs both: a protocol for whether the specification is acceptable, and a holdout rule for whether a new fit replaces the file on disk.
 

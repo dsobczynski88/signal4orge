@@ -44,7 +44,7 @@ The tests check four behaviors:
 
 `tests/signal4orge/__init__.py` marks the folder as a test package.
 
-### `reports/control_flow.md`
+### `research/reports/control_flow.md`
 
 The end-to-end walkthrough of train, then score, written after the Q3 2026 ranking existed. It uses the real holdout (Q2 2026) and the real top of `data/scores/2026Q3.csv`.
 
@@ -89,7 +89,7 @@ The console script. `uv run signal4orge train` and `uv run signal4orge score` ar
 
 ### `README.md`
 
-The "Where it stands" section now describes the file-backed train and score path and points at `reports/control_flow.md`. The earlier sections still describe the Postgres design. Extract, mature, and the API remain unimplemented.
+The "Where it stands" section now describes the file-backed train and score path and points at `research/reports/control_flow.md`. The earlier sections still describe the Postgres design. Extract, mature, and the API remain unimplemented.
 
 ### `.gitignore`
 
