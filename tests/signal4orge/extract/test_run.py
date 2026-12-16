@@ -6,7 +6,9 @@ import pandas as pd
 
 from research.landmine import config
 from signal4orge.extract import run as extract_run
+from signal4orge.extract.feature_panel import nowcast_feature_panel_name
 from signal4orge.extract.run import extract_quarter
+from signal4orge.model.spec import feature_columns
 
 
 def _panel(path) -> None:
@@ -103,6 +105,10 @@ def test_extract_writes_the_quarter_folder_and_leaves_history(monkeypatch, tmp_p
     assert written["stored_forward_return"].isna().all()
     assert (tmp_path / "raw" / "2024Q2" / "shares.parquet").is_file()
     assert (tmp_path / "raw" / "2024Q2" / "bars.parquet").is_file()
+    features = pd.read_parquet(tmp_path / "raw" / "2024Q2" / nowcast_feature_panel_name(int(written["now_q"].iloc[0])))
+    assert list(features["ticker"]) == ["AIR"]
+    assert bool(features["fresh_at_a"].iloc[0])
+    assert set(feature_columns(True)).issubset(features.columns)
     assert pd.read_parquet(history)["end_year"].tolist() == [2020]
     first_facts = calls["facts"]
     extract_quarter("2024Q2")
@@ -115,6 +121,7 @@ def test_extract_skips_a_quarter_with_no_periodic_filing(monkeypatch, tmp_path):
     extract_quarter("2024Q2")
     assert calls["facts"] == 1
     assert not _quarter_panel(tmp_path).exists()
+    assert not (tmp_path / "raw" / "2024Q2" / nowcast_feature_panel_name(2024 * 4 + 2)).exists()
     assert pd.read_parquet(history)["end_year"].tolist() == [2020]
 
 

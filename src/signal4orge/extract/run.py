@@ -2,7 +2,8 @@
 
 The universe is the CIKs already in ``data/derived/panel.parquet``. That file
 is only read. Rows for the requested quarter are written under
-``data/raw/<quarter>/`` so a later quarter does not replace them.
+``data/raw/<quarter>/`` so a later quarter does not replace them. The nowcast
+feature file in that folder is the B4 prediction input.
 """
 
 from __future__ import annotations
@@ -11,10 +12,12 @@ import re
 from datetime import date, timedelta
 from pathlib import Path
 
+import httpx
 import pandas as pd
 
 from research.landmine import config
 from signal4orge.extract.edgar import dedupe_min_filed, fetch_companyfacts, rows_from_companyfacts_payload
+from signal4orge.extract.feature_panel import write_quarterly_feature_panel
 from signal4orge.extract.features.fundamentals import build_fundamental_features
 from signal4orge.extract.features.miss import build_miss_features
 from signal4orge.extract.features.technicals import (
@@ -32,7 +35,7 @@ from signal4orge.extract.features.timepoint import (
     prev_quarter,
     resolve_timepoint_a,
 )
-from signal4orge.extract.yahoo import download_bars
+from signal4orge.extract.yahoo import download_bars, prepare_ca_bundle
 
 RAW_ROOT = config.REPO_ROOT / "data" / "raw"
 _QUARTER = re.compile(r"^(\d{4})Q([1-4])$")
@@ -65,6 +68,7 @@ def quarter_dir(quarter: str) -> Path:
 
 def extract_quarter(quarter: str, *, limit: int | None = None, force: bool = False) -> None:
     """Download one post quarter into ``data/raw/<quarter>/``."""
+    prepare_ca_bundle()
     post = parse_quarter(quarter)
     folder = quarter_dir(quarter)
     universe = load_universe(config.PANEL_PARQUET)
@@ -74,13 +78,21 @@ def extract_quarter(quarter: str, *, limit: int | None = None, force: bool = Fal
     bars = _BarCache(config.BARS_PARQUET)
     panel_rows: list[dict] = []
     share_rows: list[dict] = []
+    total = len(universe)
+    replace = force
 
-    for cik, ticker in universe.itertuples(index=False):
+    for index, (cik, ticker) in enumerate(universe.itertuples(index=False), start=1):
+        if index == 1 or index % 250 == 0:
+            print(f"extract {post.year}Q{post.quarter} {index}/{total} {ticker}", flush=True)
         if (cik, post.year, post.quarter) in have:
             continue
-        facts = dedupe_min_filed(
-            rows_from_companyfacts_payload(fetch_companyfacts(cik), cik=cik, ticker=ticker)
-        )
+        try:
+            payload = fetch_companyfacts(cik)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                continue
+            raise
+        facts = dedupe_min_filed(rows_from_companyfacts_payload(payload, cik=cik, ticker=ticker))
         records = [_fact(row) for row in facts]
         resolved = resolve_timepoint_a(post, records)
         if resolved is None:
@@ -94,15 +106,16 @@ def extract_quarter(quarter: str, *, limit: int | None = None, force: bool = Fal
             continue
         panel_rows.append(panel_frame_row(row))
         share_rows.extend(_share_rows(facts))
+        if index % 250 == 0:
+            _flush_quarter(folder, panel_rows, share_rows, bars, replace)
+            replace = False
+            panel_rows.clear()
+            share_rows.clear()
+            bars.new.clear()
+            write_quarterly_feature_panel(folder)
 
-    _save(folder / "panel.parquet", pd.DataFrame(panel_rows), ["cik", "end_year", "end_quarter"], force)
-    _save(folder / "bars.parquet", bars.new_frame(), ["ticker", "trading_date"], force)
-    _save(
-        folder / "shares.parquet",
-        pd.DataFrame(share_rows, columns=_SHARE_COLUMNS),
-        ["cik", "concept", "period_end", "filed"],
-        force,
-    )
+    _flush_quarter(folder, panel_rows, share_rows, bars, replace)
+    write_quarterly_feature_panel(folder)
 
 
 def load_universe(path) -> pd.DataFrame:
@@ -212,6 +225,18 @@ def _share_rows(facts: list[dict]) -> list[dict]:
             continue
         rows.append({column: row.get(column) for column in _SHARE_COLUMNS})
     return rows
+
+
+def _flush_quarter(folder: Path, panel_rows: list[dict], share_rows: list[dict], bars: _BarCache, replace: bool) -> None:
+    """Append one batch. ``replace`` overwrites the quarter files on the first batch only."""
+    _save(folder / "panel.parquet", pd.DataFrame(panel_rows), ["cik", "end_year", "end_quarter"], replace)
+    _save(folder / "bars.parquet", bars.new_frame(), ["ticker", "trading_date"], replace)
+    _save(
+        folder / "shares.parquet",
+        pd.DataFrame(share_rows, columns=_SHARE_COLUMNS),
+        ["cik", "concept", "period_end", "filed"],
+        replace,
+    )
 
 
 def _save(path: Path, added: pd.DataFrame, keys: list[str], force: bool) -> None:

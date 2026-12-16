@@ -1,8 +1,8 @@
 class ExtractPipeline:
-    """Call EDGAR and Yahoo for one post quarter and extend the derived parquet."""
+    """Call EDGAR and Yahoo for one post quarter and write that quarter's files."""
 
     def run(self, quarter: str, *, limit: int | None = None, force: bool = False) -> None:
-        """Fetch the quarter into ``data/raw/<quarter>/``.
+        """Fetch the quarter into ``data/raw/<quarter>/``, including the nowcast feature panel.
 
         This runner does not train, score, mature, or call the read API.
         """
