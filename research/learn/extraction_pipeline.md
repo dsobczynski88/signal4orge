@@ -25,7 +25,7 @@ flowchart LR
 
 ## Which of the 39 columns come from where
 
-Do not rebuild the panel from prices alone. Twelve fundamentals and the filing fields exist only because signalforge3 parsed EDGAR. The frozen list is in [reports/landmine/frozen_model.json](../../reports/landmine/frozen_model.json).
+Do not rebuild the panel from prices alone. Twelve fundamentals and the filing fields exist only because signalforge3 parsed EDGAR. The frozen list is in [research/reports/landmine/frozen_model.json](../reports/landmine/frozen_model.json).
 
 **Yahoo bars** (`market_daily_bars`, `adjusted = false`). Equity lookback is 420 calendar days through A. `SPY` uses the same window. `^VIX` uses 10 calendar days.
 
@@ -148,7 +148,7 @@ uv run signal4orge extract --quarter 2026Q3
 uv run signal4orge score
 ```
 
-`extract` calls EDGAR companyfacts and Yahoo from this repo. It writes that quarter's rows to `data/raw/2026Q3/panel.parquet`, `bars.parquet`, and `shares.parquet`. The historical files in `data/derived/` are not rewritten. `--limit 1` tries a single CIK. `--force` replaces that quarter's folder. A company with no periodic filing is skipped.
+`extract` calls EDGAR companyfacts and Yahoo from this repo. It writes that quarter's rows to `data/raw/2026Q3/panel.parquet`, `bars.parquet`, and `shares.parquet`, then `data/raw/2026Q3/quarterly_feature_panel_4_2026.parquet`. That last file is one row per company for the 2026Q4 nowcast: the 39 columns B4 reads, with `fresh_at_a` marking names whose last close is within 7 days of TimePoint A. The historical files in `data/derived/` are not rewritten, and `signal4orge score` still reads those derived files rather than this quarter file. `--limit 1` tries a single CIK. `--force` replaces that quarter's folder. A company with no periodic filing is skipped.
 
 `prepare` is still the way to rebuild `panel.parquet`, `bars.parquet`, and `shares_facts.parquet` from the old signalforge3 CSV dumps. Extract does not read those dumps.
 

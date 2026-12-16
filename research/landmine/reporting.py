@@ -1,4 +1,4 @@
-"""Small helpers for writing the markdown reports under ``reports/landmine/``."""
+"""Small helpers for writing the markdown reports under ``research/reports/landmine/``."""
 
 import math
 from pathlib import Path

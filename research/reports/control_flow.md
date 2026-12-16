@@ -55,7 +55,7 @@ uv run signal4orge train
 6. Write the challenger to `models/challenger/2026Q1.joblib`. The file holds the tree, the calibration map, the 39 feature names, and those three numbers.
 7. `ModelRegistry.promote_if_clears` is the only step that may copy a challenger into `models/champion/`. Nothing had been promoted yet, so this model became the champion. The record is `models/champion/record.json`. A later train replaces it only when all three holdout numbers are strictly higher than the ones in that file.
 
-Q3 2026 is never part of the fit, even where a Q3 label already exists. The study file `reports/landmine/tables/latest_scores.csv` was fit on every labeled quarter before Q3, including the Q2 holdout, so its scores are not this champion's scores.
+Q3 2026 is never part of the fit, even where a Q3 label already exists. The study file `research/reports/landmine/tables/latest_scores.csv` was fit on every labeled quarter before Q3, including the Q2 holdout, so its scores are not this champion's scores.
 
 ## Score
 

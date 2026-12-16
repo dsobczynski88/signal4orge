@@ -16,7 +16,7 @@ RAW_DIR = Path(
     )
 )
 DERIVED_DIR = REPO_ROOT / "data" / "derived"
-REPORT_DIR = REPO_ROOT / "reports" / "landmine"
+REPORT_DIR = REPO_ROOT / "research" / "reports" / "landmine"
 
 PANEL_CSV = RAW_DIR / "feature_panel.csv"
 BARS_CSV = RAW_DIR / "market_daily_bars.csv"
