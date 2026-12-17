@@ -13,6 +13,7 @@ from research.landmine_report_v3 import (
     prior_quarter_labels,
     quarter_id,
     quarter_is_complete,
+    rebuild_q3_returns,
     render_html,
     sector_index_counts,
     sector_lists,
@@ -67,6 +68,34 @@ def test_trailing_return_stops_at_the_asof_bar():
     assert got.iloc[0] == pytest.approx(13.0 / 11.0 - 1.0)
     short = trailing_returns(bars.iloc[:2], asks, sessions=2)
     assert pd.isna(short.iloc[0])
+
+
+def test_q3_return_prefers_the_raw_bar_and_rejects_a_stale_close(tmp_path):
+    raw = tmp_path / "raw.parquet"
+    derived = tmp_path / "derived.parquet"
+    pd.DataFrame(
+        {"ticker": ["AAA"], "trading_date": [pd.Timestamp("2026-09-30")], "close": [80.0]}
+    ).to_parquet(raw, index=False)
+    pd.DataFrame(
+        {
+            "ticker": ["AAA", "AAA", "BBB"],
+            "trading_date": [
+                pd.Timestamp("2026-07-06"),
+                pd.Timestamp("2026-09-30"),
+                pd.Timestamp("2026-07-06"),
+            ],
+            "close": [100.0, 50.0, 20.0],
+        }
+    ).to_parquet(derived, index=False)
+    rows = pd.DataFrame(
+        {
+            "ticker": ["AAA", "BBB"],
+            "timepoint_a": [pd.Timestamp("2026-07-06"), pd.Timestamp("2026-07-06")],
+        }
+    )
+    got = rebuild_q3_returns(rows, raw, derived, horizon=date(2026, 9, 30))
+    assert got.iloc[0] == pytest.approx(80.0 / 100.0 - 1.0)
+    assert pd.isna(got.iloc[1])
 
 
 def test_median_by_flag_skips_missing_values():
@@ -179,9 +208,23 @@ def test_payload_counts_trailing_and_realized_medians():
     assert tech["counts"]["Total"] == {"flagged": 2, "members": 3}
     unknown = next(row for row in block["sectors"] if row["sector"] == "Unknown")
     assert unknown["counts"]["Total"] == {"flagged": 0, "members": 1}
-    assert [row["ticker"] for row in tech["flagged"]] == ["AAA"]
+    assert [row["ticker"] for row in tech["flagged"]] == ["AAA", "CCC"]
+    assert tech["flagged"][0]["indices"] == ["Dow 30", "S&P 500"]
+    assert tech["flagged"][1]["indices"] == []
     assert [row["ticker"] for row in tech["clear"]] == ["BBB"]
+    assert [row["ticker"] for row in unknown["clear"]] == ["ZZZ"]
     assert block["universe_n"] == 4
+    tech_points = [
+        point for point in payload["q3_performance"]["points"] if point["sector"] == "Technology"
+    ]
+    assert len(tech_points) == 3
+    aaa = next(point for point in tech_points if point["return"] == pytest.approx(-0.20))
+    assert aaa["flagged"] is True
+    assert aaa["ticker"] == "AAA"
+    assert aaa["rank"] == 1
+    assert aaa["indices"] == ["Dow 30", "S&P 500"]
+    ccc = next(point for point in tech_points if point["return"] == pytest.approx(-0.10))
+    assert ccc["indices"] == []
 
     trailing = block["trailing"][0]
     assert trailing["flagged_n"] == 1
@@ -215,6 +258,66 @@ def test_payload_counts_trailing_and_realized_medians():
     assert "Finnhub company news" in page
     assert "Tavily search" in page
     assert 'id="quarter"' in page
-    assert "Index members" in page
-    assert "total_flagged_median" in page
+    assert "How Q3 2026 flags did" in page
+    assert "q3_performance" in page
     assert "2026Q4" in page
+    assert 'id="band-rows"' in page
+    assert "worst 10%" in page
+    assert "The list stays when the cursor moves away." in page
+    assert "× base rate" in page
+    assert "the base rate" in page
+    assert "The hit rate is the flagged names in the selected rank bin" in page
+    assert "Not flagged" not in page
+    assert 'id="exchange-pills"' in page
+    assert "<th>Exchange</th>" not in page
+    q3 = payload["q3_performance"]["views"]
+    assert q3["All"]["flagged_n"] == 2
+    assert q3["All"]["flagged_median"] == pytest.approx(-0.15)
+    assert q3["All"]["clear_median"] == pytest.approx(0.075)
+    assert q3["S&P 500"]["flagged_n"] == 1
+    assert q3["Dow 30"]["flagged_n"] == 1
+    assert q3["Nasdaq-100"]["flagged_n"] == 0
+
+
+def test_exchange_columns_split_otc_nyse_and_nasdaq():
+    constituents = pd.DataFrame({"ticker": ["AAA"], "index": ["S&P 500"]})
+    sectors = pd.DataFrame(
+        {"ticker": ["AAA", "OTCM", "BIG"], "sector": ["Technology", "Technology", "Technology"]}
+    )
+    exchanges = pd.DataFrame(
+        {"ticker": ["AAA", "OTCM", "BIG"], "exchange": ["NYSE", "OTC", "Nasdaq"]}
+    )
+    scored = {
+        "2026Q4": _scored(
+            quarter_id("2026Q4"),
+            [
+                {"ticker": "AAA", "score": 0.2, "rank": 3, "flagged": False, "timepoint_a": "2026-10-05", "forward_return": None},
+                {"ticker": "OTCM", "score": 0.9, "rank": 1, "flagged": True, "timepoint_a": "2026-10-05", "forward_return": None},
+                {"ticker": "BIG", "score": 0.8, "rank": 2, "flagged": True, "timepoint_a": "2026-10-05", "forward_return": None},
+            ],
+        )
+    }
+    bars = pd.DataFrame(
+        {
+            "ticker": ["AAA", "OTCM", "BIG"],
+            "trading_date": [pd.Timestamp("2026-10-05")] * 3,
+            "close": [10.0, 10.0, 10.0],
+        }
+    )
+    payload = build_payload(
+        scored,
+        {},
+        constituents,
+        sectors,
+        bars,
+        exchanges=exchanges,
+        display_quarters=("2026Q4",),
+    )
+    tech = payload["by_quarter"]["2026Q4"]["sectors"][0]
+    assert tech["counts"]["OTC"] == {"flagged": 1, "members": 1}
+    assert tech["counts"]["NYSE"] == {"flagged": 0, "members": 1}
+    assert tech["counts"]["Nasdaq"] == {"flagged": 1, "members": 1}
+    assert tech["counts"]["Other"] == {"flagged": 0, "members": 0}
+    assert tech["flagged"][0]["exchange"] == "OTC"
+    venues = {row["venue"]: row["n"] for row in payload["by_quarter"]["2026Q4"]["listings"]}
+    assert venues == {"Nasdaq": 1, "NYSE": 1, "OTC": 1}

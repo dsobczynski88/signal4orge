@@ -15,9 +15,11 @@ dependencies = [
     "numpy>=2.1",
     "pandas>=2.2",
     "pyarrow>=26.0.1",
+    "python-dotenv>=1.2.4",
     "scikit-learn>=1.6",
     "scipy>=1.18.1",
     "seaborn>=0.13",
+    "tavily-python>=0.8.5",
     "yfinance>=1.8.0",
 ]
 
