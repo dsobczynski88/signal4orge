@@ -1,5 +1,6 @@
 """The v3 report's flag cut, sector counts, and return medians, on a fake frame."""
 
+import math
 from datetime import date
 
 import pandas as pd
@@ -277,6 +278,123 @@ def test_payload_counts_trailing_and_realized_medians():
     assert q3["S&P 500"]["flagged_n"] == 1
     assert q3["Dow 30"]["flagged_n"] == 1
     assert q3["Nasdaq-100"]["flagged_n"] == 0
+
+
+def test_roster_keeps_universe_rank_and_colors_finished_flags():
+    constituents = pd.DataFrame(
+        {"ticker": ["AAA", "AAA", "BBB"], "index": ["S&P 500", "Dow 30", "Nasdaq-100"]}
+    )
+    sectors = pd.DataFrame(
+        {"ticker": ["AAA", "BBB", "CCC"], "sector": ["Technology", "Healthcare", "Technology"]}
+    )
+
+    def row(ticker, score, rank, flagged, label):
+        return {
+            "ticker": ticker,
+            "score": score,
+            "rank": rank,
+            "flagged": flagged,
+            "timepoint_a": "2026-10-05",
+            "forward_return": -0.1,
+            "y_bottom10": label,
+        }
+
+    scored = {
+        "2026Q4": _scored(
+            quarter_id("2026Q4"),
+            [row("CCC", 0.9, 1, True, None), row("AAA", 0.8, 2, True, None), row("BBB", 0.2, 3, False, None)],
+        ),
+        "2026Q3": _scored(
+            quarter_id("2026Q3"),
+            [row("AAA", 0.7, 1, True, 1.0), row("CCC", 0.4, 2, False, 0.0)],
+        ),
+        "2026Q2": _scored(quarter_id("2026Q2"), [row("AAA", 0.6, 1, True, 0.0)]),
+        "2026Q1": _scored(quarter_id("2026Q1"), [row("AAA", 0.5, 1, True, None)]),
+    }
+    bars = pd.DataFrame(columns=["ticker", "trading_date", "close"])
+    payload = build_payload(
+        scored,
+        {"2026Q1": False, "2026Q2": True, "2026Q3": True, "2026Q4": False},
+        constituents,
+        sectors,
+        bars,
+        display_quarters=("2026Q4",),
+        constituents_as_of="2026-12-15",
+        generated="2026-12-15",
+    )
+    roster = payload["by_quarter"]["2026Q4"]["roster"]
+    assert [item["ticker"] for item in roster] == ["CCC", "AAA"]
+    assert [item["rank"] for item in roster] == [1, 2]
+    aaa = roster[1]
+    assert aaa["indices"] == ["Dow 30", "S&P 500"]
+    assert aaa["sector"] == "Technology"
+    assert aaa["predicted"] == {"quarter": "2026Q4", "status": "predicted"}
+    by_quarter = {item["quarter"]: item["status"] for item in aaa["history"]}
+    assert list(by_quarter) == ["2025Q4", "2026Q1", "2026Q2", "2026Q3"]
+    assert by_quarter["2025Q4"] == "blank"
+    assert by_quarter["2026Q1"] == "blank"
+    assert by_quarter["2026Q2"] == "missed"
+    assert by_quarter["2026Q3"] == "confirmed"
+    assert roster[0]["indices"] == []
+    assert aaa["price"] is None
+    assert aaa["venue"] == "Other"
+    page = render_html(payload)
+    assert 'id="roster"' in page
+    assert 'id="analyze"' in page
+    assert "Predicted Quarter" in page
+    assert "Last price" in page
+    assert '["NYSE", "OTC"]' in page
+
+
+def test_roster_keeps_as_traded_price_and_listing():
+    constituents = pd.DataFrame({"ticker": ["AAA"], "index": ["S&P 500"]})
+    sectors = pd.DataFrame({"ticker": ["AAA", "OTCM"], "sector": ["Technology", "Technology"]})
+    exchanges = pd.DataFrame({"ticker": ["AAA", "OTCM"], "exchange": ["NYSE", "OTC"]})
+    scored = {
+        "2026Q4": _scored(
+            quarter_id("2026Q4"),
+            [
+                {
+                    "ticker": "AAA",
+                    "score": 0.9,
+                    "rank": 1,
+                    "flagged": True,
+                    "timepoint_a": "2026-10-05",
+                    "forward_return": None,
+                    "price_as_traded": 18.5,
+                    "log_price": 9.9,
+                },
+                {
+                    "ticker": "OTCM",
+                    "score": 0.8,
+                    "rank": 2,
+                    "flagged": True,
+                    "timepoint_a": "2026-10-05",
+                    "forward_return": None,
+                    "log_price": math.log(0.42),
+                },
+            ],
+        )
+    }
+    bars = pd.DataFrame(columns=["ticker", "trading_date", "close"])
+    payload = build_payload(
+        scored,
+        {},
+        constituents,
+        sectors,
+        bars,
+        exchanges=exchanges,
+        display_quarters=("2026Q4",),
+    )
+    roster = {item["ticker"]: item for item in payload["by_quarter"]["2026Q4"]["roster"]}
+    assert roster["AAA"]["price"] == pytest.approx(18.5)
+    assert roster["AAA"]["venue"] == "NYSE"
+    assert roster["AAA"]["indices"] == ["S&P 500"]
+    assert roster["OTCM"]["price"] == pytest.approx(0.42)
+    assert roster["OTCM"]["venue"] == "OTC"
+    page = render_html(payload)
+    assert "Last price" in page
+    assert '["NYSE", "OTC"]' in page
 
 
 def test_exchange_columns_split_otc_nyse_and_nasdaq():

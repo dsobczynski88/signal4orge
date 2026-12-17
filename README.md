@@ -2,6 +2,27 @@
 
 Stock-level warning scores from a frozen machine-learning model. The landmine-B4 model is a histogram gradient boosting tree with an isotonic calibration. It estimates the chance that a stock finishes in the worst 10% of all stocks in that quarter. The only grouping used to define that label is the quarter itself. Stocks stay in one list for the quarter; the label does not use sector, industry, or size buckets.
 
+## Quick start
+
+Copy `.env.example` to `.env`. EDGAR needs a contact string. Analyze needs `TAVILY_API_KEY` and `OPENAI_API_KEY` in that file. The report server reads them. They are not written into the HTML, and the page does not send them anywhere.
+
+```powershell
+$env:SEC_EDGAR_USER_AGENT = "signal4orge you@email"
+uv run signal4orge extract --quarter 2026Q3
+uv run signal4orge train
+uv run signal4orge score
+uv run python -m research.landmine_report_v3 --serve
+```
+
+| Command | Result |
+|---|---|
+| `extract --quarter 2026Q3` | Filings and prices for the post quarter, written under `data/raw/2026Q3/`. The feature file is the 2026Q4 nowcast. |
+| `train` | A new fit on completed quarters. It replaces the champion only when the holdout is strictly better. |
+| `score` | A ranking of fresh names for the pinned score quarter. It does not refit. |
+| `landmine_report_v3 --serve` | The HTML report, served at `http://127.0.0.1:8765/` on this machine only. |
+
+The sections below say what the model is graded on, how the walk-forward was built, and what each command writes.
+
 ## What the model is asked to do
 
 A row is one company in one quarter. The clock starts at TimePoint A: the later of the quarter’s first day and the day the company files its 10-Q or 10-K. The model may use only prices, filings, and fundamentals known that day. That constraint keeps later prices and later filings out of the features.
@@ -91,13 +112,31 @@ A higher score is a weaker name. `weak_flag` marks the highest fifth of scores i
 
 ## Generate a report
 
-The report scores every fresh quarter already in `data/derived/`, using the same champion, and writes one HTML file:
+The report scores fresh quarters with the saved champion and writes one HTML file. `--serve` also hosts that file on this machine so Analyze can run.
 
 ```powershell
-uv run python -m research.landmine_report_v3
+uv run python -m research.landmine_report_v3 --serve
 ```
 
-The page is `research/landmine_report_v3.html`. Open it in a browser. A quarter picker covers 2025Q4 through 2026Q4 when those quarters have fresh rows. A flag is the highest 10% of scores in the full fresh universe for that quarter. The tables then count flagged members of the S&P 500, Nasdaq-100, and Dow 30 by sector. Clicking a sector lists the flagged names and the names that were left unflagged. Two further tables compare median returns.
+Open `http://127.0.0.1:8765/`. The first view is every flagged name for the quarter you pick, rank 1 first. Rank 1 is the weakest score. Last price is the as-traded close on or before TimePoint A, the last price the model uses. Sector and index filters hide rows and leave the ranks as they are. The index list also includes NYSE and OTC, which keep names listed on that exchange. Click a name for the four quarters before that one. Red means the flag was confirmed: the name was flagged and then finished in the worst 10% of realized returns. Yellow means it was flagged and the finished quarter was not a landmine. A blank cell was not flagged, or the outcome is not known. The predicted quarter is shown in black on white.
+
+2026Q4, every flagged name, weakest first.
+
+![Flagged names for 2026Q4, with the last price the model used](docs/images/flagged-names.png)
+
+NYSE keeps names listed on that exchange. Rank 12 is still rank 12.
+
+![NYSE names from the 2026Q4 flagged list](docs/images/flagged-nyse.png)
+
+AKTX is the weakest 2026Q4 name. Red was confirmed. Yellow was flagged and was not a landmine.
+
+![AKTX timeline for the four prior quarters and the predicted quarter](docs/images/flagged-timeline.png)
+
+Analyze searches recent news for that ticker, then asks OpenAI to say whether the name is likely to be a landmine in the quarter you picked. The browser sends the ticker and the quarter. The conclusion and the public source links come back. The two API keys stay in the server process.
+
+Without `--serve`, the same command only writes `research/landmine_report_v3.html`. The list and the timeline still open. Analyze does not, because a file opened from disk cannot hold the keys.
+
+A quarter picker covers 2025Q4 through 2026Q4 when those quarters have fresh rows. A flag is the highest 10% of scores in the full fresh universe for that quarter. Below the list, counts by sector show the S&P 500, Nasdaq-100, Dow 30, and the SEC exchange. A chart shows how the 2026Q3 flags lined up with realized returns.
 
 Index membership comes from `research/constituents/`. Refresh those snapshots from the public Wikipedia lists with:
 
@@ -119,12 +158,13 @@ src/signal4orge/          the extract, train, and score commands
   data/                   reads the historical frame in data/derived/
   stages/                 fits a challenger on completed quarters
 research/                 the study, the HTML report, and the notes
+  agents/                 Tavily search, then an OpenAI note, for one flagged name
   landmine/               code that built the historical frame and the screening tables
   constituents/           S&P 500, Nasdaq-100, and Dow 30 membership for the report
   notebooks/              a walkthrough of the saved study
   learn/                  the training guide and three lab notebooks
   reports/                the written record: summary, tables, and figures
-  landmine_report_v3.py   writes the HTML report
+  landmine_report_v3.py   writes the HTML report and can serve it
 data/
   derived/                the historical frame that train, score, and the report read
   raw/                    one folder per extracted quarter, including the feature panel
@@ -137,7 +177,7 @@ tests/                    checks for extract, train, and score
 
 `src/signal4orge/` is the program you run. `extract/` fetches filings and prices. `pipeline/` is `extract`, `train`, and `score`. `model/` holds the 39 columns and the tree settings. `registry.py` and `serialization.py`, next to those folders, save and load the champion.
 
-`research/` is everything around that program. `landmine/` is the study that produced the historical frame. `landmine_report_v3.py` scores fresh quarters and writes `research/landmine_report_v3.html`. `constituents/` is the index lists that page counts. `notebooks/` and `learn/` explain the study. `reports/` is the published screening record, including `research/reports/landmine/summary.md` and the tables under `research/reports/landmine/tables/`.
+`research/` is everything around that program. `agents/` is the Analyze pipeline: search, then a short written conclusion. `landmine/` is the study that produced the historical frame. `landmine_report_v3.py` scores fresh quarters and writes `research/landmine_report_v3.html`. `constituents/` is the index lists that page counts. `notebooks/` and `learn/` explain the study. `reports/` is the published screening record, including `research/reports/landmine/summary.md` and the tables under `research/reports/landmine/tables/`. GitHub's language bar skips `research/`; the application code is `src/signal4orge/`.
 
 `data/derived/` is the frame those commands already have. A new extract lands beside it, in `data/raw/2026Q3/`. `data/scores/` is the prediction file. `models/champion/model.joblib` is the model both `score` and the report load.
 

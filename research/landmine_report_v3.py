@@ -1,6 +1,9 @@
 """Build the v3 landmine report.
 
-The page is one self-contained HTML file. A quarter picker shows how many
+The page is one self-contained HTML file. The first view is every flagged
+name for the quarter, worst rank first, with sector and index filters.
+Clicking a name shows the prior four quarters and an Analyze button.
+A quarter picker also shows how many
 index members in each sector sit in the worst tenth of that quarter's fresh
 scores. Clicking a sector lists the flagged names. A second view bins flagged names by predicted rank, in groups of 20
 starting at 1–20. The line shows the share of the worst 10% of returns those
@@ -50,6 +53,7 @@ PRICE_STALE_DAYS = 7
 INDICES = ("S&P 500", "Nasdaq-100", "Dow 30")
 VENUES = ("NYSE", "Nasdaq", "OTC", "Other")
 DISPLAY_QUARTERS = ("2025Q4", "2026Q1", "2026Q2", "2026Q3", "2026Q4")
+HISTORY_QUARTERS = 4
 TRAILING_SESSIONS = 126
 MIN_COMPLETE_ROWS = 50
 USABLE_STATUSES = frozenset({"ok", "ended_early"})
@@ -101,11 +105,14 @@ def quarter_is_complete(rows: pd.DataFrame, as_of: date) -> bool:
 
 
 def quarters_needed(available: set[str]) -> list[str]:
-    """Display quarters that have fresh rows, plus the prior quarters the realized view reads."""
+    """Display quarters that have fresh rows, plus four priors for each timeline.
+
+    Realized medians still read only the two nearest completed priors.
+    """
     display = [quarter for quarter in DISPLAY_QUARTERS if quarter in available]
     needed = set(display)
     for quarter in display:
-        needed.update(prior_quarter_labels(quarter))
+        needed.update(prior_quarter_labels(quarter, HISTORY_QUARTERS))
     return [quarter for quarter in sorted(needed, key=quarter_id) if quarter in available]
 
 
@@ -409,6 +416,125 @@ def _counts_for(counts: pd.DataFrame, sector: str, venue_counts: pd.DataFrame) -
     return cells
 
 
+def history_status(row: pd.Series | None, complete: bool) -> str:
+    """How a past quarter should be painted.
+
+    Confirmed means the name was flagged and then finished in the worst 10%.
+    Not a landmine means it was flagged and the finished quarter says otherwise.
+    An unfinished quarter, a missing label, or an unflagged name stays blank.
+    """
+    if row is None or not complete or "flagged" not in row.index:
+        return "blank"
+    if not bool(row["flagged"]) or pd.isna(row["flagged"]):
+        return "blank"
+    if "y_bottom10" not in row.index or pd.isna(row["y_bottom10"]):
+        return "blank"
+    return "confirmed" if float(row["y_bottom10"]) >= 0.5 else "missed"
+
+
+def _rows_by_ticker(scored: pd.DataFrame) -> dict[str, pd.Series]:
+    """One row per ticker, keeping the strongest score."""
+    if scored is None or scored.empty or "ticker" not in scored.columns:
+        return {}
+    scores = scored.copy()
+    scores["key"] = scores["ticker"].map(canon)
+    if {"score", "rank"} <= set(scores.columns):
+        scores = scores.sort_values(["score", "rank"], ascending=[False, True], kind="mergesort")
+    return {str(key): row for key, row in scores.drop_duplicates("key").set_index("key").iterrows()}
+
+
+def _index_membership(constituents: pd.DataFrame) -> dict[str, list[str]]:
+    if constituents is None or constituents.empty:
+        return {}
+    labels = constituents.copy()
+    labels["ticker"] = labels["ticker"].map(canon)
+    membership: dict[str, list[str]] = {}
+    for ticker, group in labels.groupby("ticker", sort=False):
+        membership[str(ticker)] = sorted({str(value) for value in group["index"] if pd.notna(value)})
+    return membership
+
+
+def _as_traded_prices(scored: pd.DataFrame) -> dict[str, float | None]:
+    """Dollar price the model logs, one value per ticker.
+
+    That price is the as-traded close on or before TimePoint A. The stored
+    column is ``price_as_traded``. A panel that only kept ``log_price`` uses
+    the exponential of that column, which is the same number.
+    """
+    if scored is None or scored.empty or "ticker" not in scored.columns:
+        return {}
+    work = scored.copy()
+    work["key"] = work["ticker"].map(canon)
+    if "price_as_traded" in work.columns:
+        price = pd.to_numeric(work["price_as_traded"], errors="coerce")
+    else:
+        price = pd.Series(np.nan, index=work.index, dtype=float)
+    if "log_price" in work.columns:
+        logged = pd.to_numeric(work["log_price"], errors="coerce")
+        price = price.where(price.notna(), np.exp(logged))
+    work = work.assign(_price=price)
+    if {"score", "rank"} <= set(work.columns):
+        work = work.sort_values(["score", "rank"], ascending=[False, True], kind="mergesort")
+    work = work.drop_duplicates("key", keep="first")
+    prices: dict[str, float | None] = {}
+    for key, value in zip(work["key"], work["_price"], strict=True):
+        number = float(value)
+        prices[str(key)] = number if np.isfinite(number) and number > 0 else None
+    return prices
+
+
+def flagged_roster(
+    quarter: str,
+    scored_by_quarter: dict[str, pd.DataFrame],
+    complete: dict[str, bool],
+    constituents: pd.DataFrame,
+    sectors: pd.DataFrame,
+    exchanges: pd.DataFrame | None = None,
+) -> list[dict]:
+    """Flagged names in `quarter`, worst rank first, with the four prior quarters.
+
+    Rank is the rank in the full fresh universe. Filtering on the page does not
+    renumber it. The predicted quarter is recorded, and it is not colored.
+    ``price`` is the as-traded close the model used. ``venue`` is NYSE, Nasdaq,
+    OTC, or Other.
+    """
+    current = scored_by_quarter.get(quarter, pd.DataFrame())
+    universe = scored_with_sector(current, sectors)
+    if universe.empty:
+        return []
+    venues = exchanges if exchanges is not None else pd.DataFrame(columns=["ticker", "exchange"])
+    listed = _attach_exchange(universe, venues)
+    prices = _as_traded_prices(current)
+    flagged = listed[listed["flagged"].astype(bool)].sort_values(["rank", "ticker"], kind="mergesort")
+    membership = _index_membership(constituents)
+    priors = list(reversed(prior_quarter_labels(quarter, HISTORY_QUARTERS)))
+    lookups = {label: _rows_by_ticker(scored_by_quarter.get(label, pd.DataFrame())) for label in priors}
+    roster = []
+    for record in flagged.itertuples(index=False):
+        ticker = str(record.ticker)
+        exchange = "" if pd.isna(record.exchange) else str(record.exchange)
+        roster.append(
+            {
+                "ticker": ticker,
+                "rank": int(record.rank),
+                "score": float(record.score),
+                "sector": str(record.sector),
+                "indices": membership.get(ticker, []),
+                "venue": venue_group(exchange),
+                "price": prices.get(ticker),
+                "predicted": {"quarter": quarter, "status": "predicted"},
+                "history": [
+                    {
+                        "quarter": label,
+                        "status": history_status(lookups[label].get(ticker), bool(complete.get(label, False))),
+                    }
+                    for label in priors
+                ],
+            }
+        )
+    return roster
+
+
 def _names_for_lists(
     scored: pd.DataFrame, constituents: pd.DataFrame, sectors: pd.DataFrame
 ) -> pd.DataFrame:
@@ -511,6 +637,7 @@ def build_payload(
             "flagged_n": int(full["flagged"].astype(bool).sum()) if len(full) else 0,
             "sectors": sector_rows,
             "listings": listing_summary(listed_universe),
+            "roster": flagged_roster(quarter, scored_by_quarter, complete, constituents, sectors, venues),
             "trailing": trailing,
             "realized": {"quarters": used, "omitted": omitted, "rows": realized},
         }
@@ -564,6 +691,15 @@ def render_html(payload: dict) -> str:
   .note {{ font: 13px/1.4 "Segoe UI", sans-serif; color: #44403c; }}
   .lists {{ max-width: 720px; }}
   .scroll {{ max-height: 320px; overflow: auto; border: 1px solid #e7e5e4; background: #fff; }}
+  .roster-scroll {{ max-height: 440px; overflow: auto; border: 1px solid #e7e5e4; background: #fff; }}
+  .filters {{ display: flex; gap: 18px; flex-wrap: wrap; align-items: center; margin: 8px 0; }}
+  td.confirmed {{ background: #fecaca; color: #7f1d1d; font-weight: 600; }}
+  td.missed {{ background: #fde68a; color: #713f12; font-weight: 600; }}
+  td.predicted {{ background: #fff; color: #1c1917; }}
+  button.analyze {{ font: 14px/1.2 "Segoe UI", sans-serif; background: #1c1917; color: #faf8f5; border: 0; padding: 8px 14px; cursor: pointer; }}
+  button.analyze:disabled {{ opacity: 0.55; cursor: wait; }}
+  button.analyze:focus-visible, select:focus-visible, button.sector:focus-visible {{ outline: 2px solid #9a3412; outline-offset: 2px; }}
+  #analyze-result {{ background: #fff; border: 1px solid #e7e5e4; padding: 12px 14px; margin-top: 8px; }}
   .placeholder {{ background: #fff; border: 1px dashed #a8a29e; padding: 12px 14px; }}
   .switches {{ display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }}
   button.index, button.pill {{ font: 13px/1.2 "Segoe UI", sans-serif; background: #fff; border: 1px solid #d6d3d1; padding: 6px 10px; cursor: pointer; }}
@@ -587,14 +723,36 @@ def render_html(payload: dict) -> str:
 <body>
 <main>
 <p class="kicker">Landmine report · flagged names · placeholder on the avoid-list</p>
-<h1>Flagged names by sector</h1>
-<p>A higher score is a larger chance of finishing in the worst 10% of the quarter. A name is flagged when it is in the highest 10% of every fresh score that quarter. The index columns are the S&amp;P 500, Nasdaq-100, and Dow 30. The next columns are the SEC exchange: NYSE, Nasdaq, OTC, and Other. Nasdaq there is the exchange, not the Nasdaq-100. Other is CBOE, the Texas exchange, and names missing from the SEC list. Clicking a sector lists the flagged names in that total, once. That choice does not change the chart below.</p>
+<h1>Flagged names</h1>
+<p>A higher score is a larger chance of finishing in the worst 10% of the quarter. A name is flagged when it is in the highest 10% of every fresh score that quarter. Rank 1 is the weakest name. The list below is every flagged name. The sector and index filters hide rows without renumbering that rank. NYSE and OTC in the index list keep names listed on that exchange. Last price is the as-traded close on or before TimePoint A, the last price the model uses. TimePoint A is the later of the quarter start and the filing date. Click a name for the four quarters before the one you picked. Red means the flag was confirmed: the name finished in the worst 10%. Yellow means it was flagged and the finished quarter was not a landmine. A blank cell was not flagged, or the result is not known yet. The predicted quarter stays black on white.</p>
 <p><label for="quarter">Prediction quarter</label><select id="quarter"></select></p>
 <p id="universe" class="note"></p>
 <p id="listings" class="note"></p>
+<div class="filters">
+  <label for="sector-filter">Sector</label><select id="sector-filter"></select>
+  <label for="index-filter">Index</label><select id="index-filter"></select>
+</div>
+<div class="roster-scroll">
+<table>
+  <thead><tr><th class="num">Rank</th><th>Ticker</th><th>Sector</th><th>Indices</th><th class="num">Last price</th><th class="num">Score</th></tr></thead>
+  <tbody id="roster"></tbody>
+</table>
+</div>
+<div id="stock" hidden>
+  <h2 id="stock-title"></h2>
+  <div class="wide">
+  <table>
+    <thead><tr id="timeline-head"></tr></thead>
+    <tbody><tr id="timeline-body"></tr></tbody>
+  </table>
+  </div>
+  <p><button id="analyze" class="analyze" type="button">Analyze</button></p>
+  <p id="analyze-status" class="note"></p>
+  <div id="analyze-result" hidden></div>
+</div>
 
 <h2>Flagged counts</h2>
-<p class="note">Each cell is flagged names over scored names. Click a sector to list them. The exchange pills above the list keep any mix of venues.</p>
+<p class="note">Each cell is flagged names over scored names. The index columns are the S&amp;P 500, Nasdaq-100, and Dow 30. The next columns are the SEC exchange: NYSE, Nasdaq, OTC, and Other. Nasdaq there is the exchange, not the Nasdaq-100. Other is CBOE, the Texas exchange, and names missing from the SEC list. Click a sector to list the flagged names. The exchange pills above the list keep any mix of venues. That choice does not change the chart below.</p>
 <table>
   <thead><tr><th>Sector</th><th class="num">S&amp;P 500</th><th class="num">Nasdaq-100</th><th class="num">Dow 30</th><th class="num">NYSE</th><th class="num">Nasdaq</th><th class="num">OTC</th><th class="num">Other</th><th class="num">Total</th></tr></thead>
   <tbody id="counts"></tbody>
@@ -647,7 +805,7 @@ def render_html(payload: dict) -> str:
 <p>Two cheap sources cover that check. Recheck the prices before wiring either one.</p>
 <ul>
 <li><strong>Finnhub company news, free tier.</strong> About 60 calls a minute, and the free plan does not require a card. A quarterly pass is a few dozen flagged tickers, one request each, which the free tier covers.</li>
-<li><strong>Tavily search</strong> for a later generative pass over those headlines plus the filing. There is a free credit tier, then on the order of a cent or less per search. A quarterly memo is a handful of searches.</li>
+<li><strong>Tavily search</strong> is what Analyze already runs for the open name, followed by a short OpenAI note. A quarterly memo over many names is still a handful of searches.</li>
 </ul>
 <p>Polygon and Benzinga are real news feeds and cost more than this check needs, so they are not the default. Alpha Vantage's news route is a poor fit: the free daily cap is too small for the flagged list.</p>
 </div>
@@ -659,10 +817,17 @@ def render_html(payload: dict) -> str:
 const DATA = JSON.parse(document.getElementById("payload").textContent);
 const INDICES = DATA.indices;
 const VENUES = DATA.venues || [];
+const ROSTER_LISTINGS = ["NYSE", "OTC"];
 
 function pct(value) {{
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
   return (value * 100).toFixed(1) + "%";
+}}
+
+function money(value) {{
+  if (value === null || value === undefined || Number.isNaN(value)) return "—";
+  const digits = value >= 1 ? 2 : 4;
+  return "$" + Number(value).toFixed(digits);
 }}
 
 function cell(text, className) {{
@@ -724,11 +889,155 @@ function fillReturns(body, rows) {{
   }}
 }}
 
+let rosterSector = "All";
+let rosterIndex = "All";
+
+function timelineLabel(status) {{
+  if (status === "confirmed") return "Confirmed";
+  if (status === "missed") return "Not a landmine";
+  if (status === "predicted") return "Flagged";
+  return "";
+}}
+
+function renderRoster(quarter) {{
+  const rows = (DATA.by_quarter[quarter].roster || []).slice();
+  const sectorSelect = document.getElementById("sector-filter");
+  const sectors = Array.from(new Set(rows.map((row) => row.sector))).sort();
+  const previous = rosterSector;
+  sectorSelect.replaceChildren();
+  for (const name of ["All"].concat(sectors)) {{
+    const option = document.createElement("option");
+    option.value = name;
+    option.textContent = name;
+    sectorSelect.appendChild(option);
+  }}
+  if (sectors.indexOf(previous) === -1) rosterSector = "All";
+  sectorSelect.value = rosterSector;
+  const shown = rows.filter((row) => {{
+    if (rosterSector !== "All" && row.sector !== rosterSector) return false;
+    if (ROSTER_LISTINGS.indexOf(rosterIndex) !== -1) return row.venue === rosterIndex;
+    if (rosterIndex !== "All" && row.indices.indexOf(rosterIndex) === -1) return false;
+    return true;
+  }});
+  const body = document.getElementById("roster");
+  body.replaceChildren();
+  if (!shown.length) {{
+    const tr = document.createElement("tr");
+    const td = cell("No flagged names for this filter.", "");
+    td.colSpan = 6;
+    tr.appendChild(td);
+    body.appendChild(tr);
+    return;
+  }}
+  for (const row of shown) {{
+    const tr = document.createElement("tr");
+    tr.className = "pick";
+    tr.appendChild(cell(String(row.rank), "num"));
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "sector";
+    button.textContent = row.ticker;
+    button.addEventListener("click", () => openStock(quarter, row.ticker));
+    const tickerCell = document.createElement("td");
+    tickerCell.appendChild(button);
+    tr.appendChild(tickerCell);
+    tr.appendChild(cell(row.sector, ""));
+    tr.appendChild(cell(row.indices.length ? row.indices.join(", ") : "—", ""));
+    tr.appendChild(cell(money(row.price), "num"));
+    tr.appendChild(cell(row.score.toFixed(3), "num"));
+    body.appendChild(tr);
+  }}
+}}
+
+function openStock(quarter, ticker) {{
+  const row = (DATA.by_quarter[quarter].roster || []).find((item) => item.ticker === ticker);
+  if (!row) return;
+  document.getElementById("stock").hidden = false;
+  document.getElementById("stock-title").textContent = row.ticker + " · rank " + row.rank;
+  const head = document.getElementById("timeline-head");
+  const line = document.getElementById("timeline-body");
+  head.replaceChildren();
+  line.replaceChildren();
+  for (const item of row.history) {{
+    const th = document.createElement("th");
+    th.textContent = item.quarter;
+    head.appendChild(th);
+    const td = cell(timelineLabel(item.status), item.status === "blank" ? "" : item.status);
+    line.appendChild(td);
+  }}
+  const predictedHead = document.createElement("th");
+  predictedHead.textContent = "Predicted Quarter";
+  head.appendChild(predictedHead);
+  const predicted = cell(row.predicted.quarter + " · Flagged", "predicted");
+  line.appendChild(predicted);
+  const status = document.getElementById("analyze-status");
+  const result = document.getElementById("analyze-result");
+  status.textContent = "";
+  result.hidden = true;
+  result.replaceChildren();
+  const button = document.getElementById("analyze");
+  button.disabled = false;
+  button.onclick = () => runAnalyze(row.ticker, quarter);
+}}
+
+function addSource(list, source) {{
+  const item = document.createElement("li");
+  const url = source.url || "";
+  if (url.indexOf("https://") === 0 || url.indexOf("http://") === 0) {{
+    const link = document.createElement("a");
+    link.href = url;
+    link.rel = "noopener noreferrer";
+    link.target = "_blank";
+    link.textContent = source.title || url;
+    item.appendChild(link);
+  }} else {{
+    item.textContent = source.title || "";
+  }}
+  list.appendChild(item);
+}}
+
+function runAnalyze(ticker, quarter) {{
+  const button = document.getElementById("analyze");
+  const status = document.getElementById("analyze-status");
+  const result = document.getElementById("analyze-result");
+  button.disabled = true;
+  status.textContent = "Searching, then writing the note.";
+  result.hidden = true;
+  result.replaceChildren();
+  fetch("/analyze", {{
+    method: "POST",
+    headers: {{ "Content-Type": "application/json" }},
+    body: JSON.stringify({{ ticker: ticker, quarter: quarter }}),
+  }}).then((response) => response.json().then((payload) => ({{ ok: response.ok, payload: payload }})))
+    .then((packed) => {{
+      button.disabled = false;
+      if (!packed.ok) {{
+        status.textContent = packed.payload.error || "Analyze did not finish.";
+        return;
+      }}
+      status.textContent = "";
+      result.hidden = false;
+      const note = document.createElement("p");
+      note.textContent = packed.payload.conclusion || "";
+      result.appendChild(note);
+      const sources = packed.payload.sources || [];
+      if (sources.length) {{
+        const list = document.createElement("ul");
+        sources.forEach((source) => addSource(list, source));
+        result.appendChild(list);
+      }}
+    }})
+    .catch(() => {{
+      button.disabled = false;
+      status.textContent = "Analyze runs from the local report server. Start it with: uv run python -m research.landmine_report_v3 --serve";
+    }});
+}}
+
 function render(quarter) {{
   const block = DATA.by_quarter[quarter];
   document.getElementById("universe").textContent =
     block.flagged_n + " of " + block.universe_n +
-    " fresh names are in the worst tenth. Total counts every one of them. The index columns are the subset in each index.";
+    " fresh names are in the worst tenth. Rank 1 is the weakest. The list is every flagged name.";
   const listings = document.getElementById("listings");
   listings.textContent = block.listings && block.listings.length
     ? "SEC exchange of these fresh names: " + block.listings.map((item) => item.venue + " " + item.n).join(", ") + "."
@@ -753,6 +1062,8 @@ function render(quarter) {{
     counts.appendChild(tr);
   }});
   document.getElementById("lists").hidden = true;
+  document.getElementById("stock").hidden = true;
+  renderRoster(quarter);
 }}
 
 let curveIndex = "All";
@@ -1034,6 +1345,21 @@ for (const quarter of DATA.quarters) {{
   select.appendChild(option);
 }}
 select.addEventListener("change", () => render(select.value));
+document.getElementById("sector-filter").addEventListener("change", (event) => {{
+  rosterSector = event.target.value;
+  renderRoster(select.value);
+}});
+const indexFilter = document.getElementById("index-filter");
+for (const name of ["All"].concat(INDICES).concat(ROSTER_LISTINGS)) {{
+  const option = document.createElement("option");
+  option.value = name;
+  option.textContent = name;
+  indexFilter.appendChild(option);
+}}
+indexFilter.addEventListener("change", (event) => {{
+  rosterIndex = event.target.value;
+  renderRoster(select.value);
+}});
 if (DATA.quarters.length) {{
   select.value = DATA.quarters[DATA.quarters.length - 1];
   render(select.value);
@@ -1493,6 +1819,62 @@ def build_report(
     return out_path
 
 
+def serve_report(html_path: Path, port: int = 8765) -> None:
+    """Serve the report on localhost and answer Analyze without sending either API key."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from research.agents.pipeline import analyze_request
+
+    page = html_path.read_bytes()
+    cache: dict[tuple[str, str], dict] = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path.split("?", 1)[0] not in {"/", "/index.html"}:
+                self.send_error(404)
+                return
+            self._bytes(200, "text/html; charset=utf-8", page)
+
+        def do_POST(self) -> None:
+            if self.path.split("?", 1)[0] != "/analyze":
+                self.send_error(404)
+                return
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            if length > 4096:
+                self._bytes(413, "application/json", b'{"error":"Request is too large."}')
+                return
+            try:
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                body = None
+            if not isinstance(body, dict):
+                self._bytes(400, "application/json", b'{"error":"Send a JSON object with ticker and quarter."}')
+                return
+            status, payload = analyze_request(body, cache)
+            self._bytes(status, "application/json", json.dumps(payload).encode("utf-8"))
+
+        def _bytes(self, status: int, content_type: str, payload: bytes) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, fmt: str, *args) -> None:
+            # The request line is the path only. Do not log headers or bodies.
+            super().log_message(fmt, *args)
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"report at http://127.0.0.1:{port}/")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("stopped")
+    finally:
+        server.server_close()
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Write research/landmine_report_v3.html from the champion and the constituent snapshots.")
     parser.add_argument(
@@ -1500,11 +1882,19 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Replace research/constituents from the public Wikipedia lists and exit.",
     )
+    parser.add_argument(
+        "--serve",
+        action="store_true",
+        help="Write the HTML and serve it on this machine only. Analyze uses the keys in .env.",
+    )
+    parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args(argv)
     if args.refresh_constituents:
         refresh_constituents(CONSTITUENTS)
         return
-    build_report()
+    path = build_report()
+    if args.serve:
+        serve_report(path, args.port)
 
 
 if __name__ == "__main__":
