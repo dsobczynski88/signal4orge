@@ -2,11 +2,13 @@
 
 This is the walkthrough for the landmine study. It is written so you can explain the workflow after one read: what the model is asked to do, which earlier signalforge3 results shaped that question, what had to be repaired in the data, why each rung from B0 to B4 stayed, and how the production champion differs from the study.
 
-The lab is three notebooks in [notebooks/](notebooks/):
+The lab is five notebooks in [notebooks/](notebooks/):
 
 1. [01_row_and_labels.ipynb](notebooks/01_row_and_labels.ipynb) reads one company-quarter, the label statuses, and the split-correction check.
 2. [02_ladder_what_worked.ipynb](notebooks/02_ladder_what_worked.ipynb) loads the saved screening and confirmation tables.
 3. [03_refit_one_year.ipynb](notebooks/03_refit_one_year.ipynb) refits B0 and B4 for 2023 only and compares them with the saved quarter AUCs.
+4. [04_train_b0.ipynb](notebooks/04_train_b0.ipynb) walks B0 training step by step: the 2023 fold in detail, then the ten screening years.
+5. [05_train_b0_high_mover.ipynb](notebooks/05_train_b0_high_mover.ipynb) walks the same B0 fit on the high-mover universe: mid-large NYSE and Nasdaq names, then the highest-tenth flag.
 
 The existing artifact browser, [research/notebooks/landmine_explore.ipynb](../notebooks/landmine_explore.ipynb), still opens the figures and the latest-quarter scores. This guide does not repeat it.
 
@@ -141,7 +143,7 @@ Permutation importance on test year 2023, 20,000-row sample, tells the same stor
 
 A raw tree score of 0.40 is not automatically "40% of similar stocks finished in the worst 10%." The last four training quarters supply that rate. Confirmation is where this trade pays: B4's pooled AUC is 0.823 against uncalibrated B3 at 0.826, and B4's Brier skill is +0.148 against B3's +0.137. The reliability table on 2024–2025 tracks the diagonal: the top probability tenth has a mean prediction of 0.353 and an observed rate of 0.369.
 
-Notebook 02 loads these tables. Notebook 03 refits only B0 and B4 on 2023, so you can see one fold of `walk_forward_predict` without replaying the ten-year screen.
+Notebook 02 loads these tables. Notebook 03 refits only B0 and B4 on 2023, so you can see one fold of `walk_forward_predict` without replaying the ten-year screen. Notebook 04 walks the B0 fit itself: the split, the clip-fill-scale prep, the logistic regression, and the ten screening years.
 
 ## 5. Confirmation, scored once
 
@@ -198,3 +200,5 @@ Changing `max_iter` or the feature list inside `spec.py` and rerunning `signal4o
 | Frozen feature list | [research/reports/landmine/frozen_model.json](../reports/landmine/frozen_model.json) |
 | How to rebuild a row from Yahoo and EDGAR | [extraction_pipeline.md](extraction_pipeline.md) |
 | One fold, actually fit | [notebooks/03_refit_one_year.ipynb](notebooks/03_refit_one_year.ipynb) |
+| How B0 is trained, step by step | [notebooks/04_train_b0.ipynb](notebooks/04_train_b0.ipynb) |
+| How B0 is trained for the high-mover report | [notebooks/05_train_b0_high_mover.ipynb](notebooks/05_train_b0_high_mover.ipynb) |
