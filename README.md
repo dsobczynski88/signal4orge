@@ -1,6 +1,27 @@
 # signal4orge
 
-Stock-level warning scores from a frozen machine-learning model. The landmine-B4 model is a histogram gradient boosting tree with an isotonic calibration. It estimates the chance that a stock finishes in the worst 10% of all stocks in that quarter. The only grouping used to define that label is the quarter itself. Stocks stay in one list for the quarter; the label does not use sector, industry, or size buckets.
+Quarterly goldmine scores for mid-large NYSE and Nasdaq names. The current product model estimates the chance that a stock worth at least $2 billion finishes in the top 10% of that same $2 billion universe. The landmine-B4 study remains the historical record: a frozen tree that estimates the chance a stock finishes in the worst 10% of all stocks in that quarter.
+
+## Goldmine product
+
+The goldmine model keeps fresh NYSE and Nasdaq names with a market cap of at least $2 billion at TimePoint A. TimePoint A is the later of the quarter start and the periodic filing date. A name is a goldmine label when its return from A to quarter-end is in the top 10% of that quarter's $2 billion universe.
+
+The model is the B4 recipe retargeted to that label: a histogram gradient-boosting tree plus an isotonic map. It reads 51 columns: the 39 B4 features and 12 one-hot Yahoo sector dummies. Sector comes from today's cache. The score is the calibrated probability of a goldmine finish. Rank 1 and score band 10 are the highest scores. A goldmine flag is a within-quarter rank cut: the name is flagged when its average-rank score percentile is strictly above 0.90.
+
+Walk-forward mean quarter AUC on this label is 0.702. Flagged names finished in the goldmine tenth 23.7% of the time, against 8.6% of the other names. The earlier 0.751 AUC belonged to a different cut: top 10% of the full eligible quarter, including smaller stocks.
+
+```powershell
+uv run python -m research.reports.goldmine.study
+uv run python -m research.reports.goldmine.report_v5 --serve
+```
+
+The study writes tables and `model.joblib` under `research/reports/goldmine/`. The v5 page is `research/reports/goldmine/goldmine_report_v5.html`, served at `http://127.0.0.1:8767/`. The learning notebooks are in `research/reports/goldmine/notebooks/`. The training walkthrough is `research/reports/goldmine/training_guide.md`.
+
+Analyze on the goldmine page asks whether a flagged name shows financial promise, high growth potential, and looks like gold rather than a landmine. The landmine report still uses the older landmine Analyze prompt.
+
+## Landmine study
+
+The landmine-B4 model is a histogram gradient boosting tree with an isotonic calibration. It estimates the chance that a stock finishes in the worst 10% of all stocks in that quarter. The only grouping used to define that label is the quarter itself. Stocks stay in one list for the quarter; the label does not use sector, industry, or size buckets. That study is the historical B4 record. The commands below still extract, train, score, and serve that landmine report.
 
 ## Quick start
 
@@ -20,6 +41,8 @@ uv run python -m research.landmine_report_v3 --serve
 | `train` | A new fit on completed quarters. It replaces the champion only when the holdout is strictly better. |
 | `score` | A ranking of fresh names for the pinned score quarter. It does not refit. |
 | `landmine_report_v3 --serve` | The HTML report, served at `http://127.0.0.1:8765/` on this machine only. |
+| `research.reports.goldmine.study` | Walk-forward goldmine scores and the saved goldmine report model. |
+| `research.reports.goldmine.report_v5 --serve` | The goldmine HTML report, served at `http://127.0.0.1:8767/` on this machine only. |
 
 The sections below say what the model is graded on, how the walk-forward was built, and what each command writes.
 
@@ -146,6 +169,21 @@ uv run python -m research.landmine_report_v3 --refresh-constituents
 
 Sectors are read from `C:\Users\dsobc\Desktop\signalforge3\notebooks\_yahoo_sector_cache.csv` when that file is present. With the file absent, every name is grouped as Unknown.
 
+## Generate the goldmine report
+
+The goldmine report scores the $2 billion universe and writes one HTML file. Historical display quarters use the walk-forward scores. The live quarter is scored with `research/reports/goldmine/model.joblib`. `--serve` hosts that file on this machine so Analyze can run.
+
+```powershell
+uv run python -m research.reports.goldmine.study
+uv run python -m research.reports.goldmine.report_v5 --serve
+```
+
+Open `http://127.0.0.1:8767/`. The first view is every flagged name for the quarter you pick, rank 1 first. Rank 1 is the highest goldmine score. Click a name for the four quarters before that one. Green means the name was flagged and finished in the top return tenth. Yellow means it was flagged and finished outside that tenth. Analyze searches filings, growth, and financial condition, then asks whether the name looks like Gold or a Landmine. The keys stay on the server.
+
+The second view is last quarter's top-gainer distribution. Band 10 is the highest score. Top gainer share is the number of top gainers in that band divided by the number of tickers in that band. If last quarter has no finished returns, the page keeps the unfinished note.
+
+Without `--serve`, the same command only writes `research/reports/goldmine/goldmine_report_v5.html`. The list and the timeline still open. Analyze does not.
+
 ## Project layout
 
 These are the folders the three commands use.
@@ -164,6 +202,7 @@ research/                 the study, the HTML report, and the notes
   notebooks/              a walkthrough of the saved study
   learn/                  the training guide and three lab notebooks
   reports/                the written record: summary, tables, and figures
+  reports/goldmine/       the goldmine study, notebooks, and v5 report
   landmine_report_v3.py   writes the HTML report and can serve it
 data/
   derived/                the historical frame that train, score, and the report read
@@ -177,7 +216,7 @@ tests/                    checks for extract, train, and score
 
 `src/signal4orge/` is the program you run. `extract/` fetches filings and prices. `pipeline/` is `extract`, `train`, and `score`. `model/` holds the 39 columns and the tree settings. `registry.py` and `serialization.py`, next to those folders, save and load the champion.
 
-`research/` is everything around that program. `agents/` is the Analyze pipeline: search, then a short written conclusion. `landmine/` is the study that produced the historical frame. `landmine_report_v3.py` scores fresh quarters and writes `research/landmine_report_v3.html`. `constituents/` is the index lists that page counts. `notebooks/` and `learn/` explain the study. `reports/` is the published screening record, including `research/reports/landmine/summary.md` and the tables under `research/reports/landmine/tables/`. GitHub's language bar skips `research/`; the application code is `src/signal4orge/`.
+`research/` is everything around that program. `agents/` is the Analyze pipeline: search, then a short written conclusion. `landmine/` is the study that produced the historical frame. `landmine_report_v3.py` scores fresh quarters and writes `research/landmine_report_v3.html`. `reports/goldmine/` holds the current goldmine study, notebooks, and v5 report. `constituents/` is the index lists that page counts. `notebooks/` and `learn/` explain the landmine study. `reports/` is the published screening record, including `research/reports/landmine/summary.md` and the tables under `research/reports/landmine/tables/`. GitHub's language bar skips `research/`; the application code is `src/signal4orge/`.
 
 `data/derived/` is the frame those commands already have. A new extract lands beside it, in `data/raw/2026Q3/`. `data/scores/` is the prediction file. `models/champion/model.joblib` is the model both `score` and the report load.
 

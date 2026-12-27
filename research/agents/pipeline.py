@@ -1,4 +1,4 @@
-"""Tavily gathers sources. OpenAI writes the landmine conclusion.
+"""Tavily gathers sources. OpenAI writes the landmine or goldmine conclusion.
 
 The steps are a LangChain runnable. Search calls the Tavily API. The note
 calls the OpenAI chat API. Both requests go out through curl, with the keys
@@ -29,6 +29,16 @@ B4_BRIEF = (
     "day and the day the company files its 10-Q or 10-K. The model may use only "
     "prices, filings, and fundamentals known that day. A FLAGGED name is in the "
     "highest 10% of scores for that quarter."
+)
+
+GOLDMINE_BRIEF = (
+    "The goldmine model is a histogram gradient boosting tree with an isotonic "
+    "calibration. It estimates the chance a NYSE or Nasdaq name worth at least "
+    "$2 billion finishes in the top 10% of that quarter's $2 billion universe. "
+    "TimePoint A is the later of the quarter's first day and the day the company "
+    "files its 10-Q or 10-K. The model may use only prices, filings, and "
+    "fundamentals known that day. A name is flagged by the goldmine model when "
+    "its score is in the highest tenth of that mid-large quarter."
 )
 
 _TICKER = re.compile(r"[A-Z][A-Z0-9.-]{0,9}")
@@ -147,6 +157,33 @@ def conclusion_prompt(ticker: str, quarter: str, snippets: list[dict]) -> str:
     )
 
 
+def goldmine_search_query(ticker: str, quarter: str) -> str:
+    """The goldmine search string. It names filings, growth, and the goldmine flag."""
+    return (
+        f"{ticker} stock filings, growth, and financial condition during {quarter}. "
+        f"{GOLDMINE_BRIEF} {ticker} was flagged by the goldmine model for {quarter}."
+    )
+
+
+def goldmine_conclusion_prompt(ticker: str, quarter: str, snippets: list[dict]) -> str:
+    """Instructions for the goldmine note, including the search snippets."""
+    lines = []
+    for item in snippets:
+        lines.append(f"- {item['title']} ({item['url']}): {item['content']}")
+    evidence = "\n".join(lines) if lines else "No search results."
+    return (
+        f"Ticker {ticker} was flagged by the goldmine model for nowcast quarter {quarter}.\n"
+        f"{GOLDMINE_BRIEF}\n\n"
+        f"Search results:\n{evidence}\n\n"
+        "Ask whether this name shows financial promise, high growth potential, and "
+        "looks like a likely strong-buy candidate. Decide Gold or Landmine. "
+        "Gold means the search results support financial promise and high growth "
+        "potential. Landmine means they do not. Start with Gold or Landmine, then "
+        "give a short explanation. Use only the search results. "
+        "Do not invent prices or filings."
+    )
+
+
 def _load_env() -> None:
     load_dotenv()
 
@@ -231,6 +268,37 @@ def analyze_flag(
     return RunnableLambda(_conclude).invoke({"query": query})
 
 
+def analyze_goldmine(
+    ticker: str,
+    quarter: str,
+    *,
+    search_factory: Callable[..., object] | None = None,
+    model_factory: Callable[..., object] | None = None,
+) -> dict:
+    """Search, then ask the chat model for a Gold or Landmine conclusion.
+
+    The returned dict has ``conclusion`` and ``sources``. It does not contain
+    either API key.
+    """
+    _require_keys()
+    query = goldmine_search_query(ticker, quarter)
+    search = (search_factory or TavilySearch)(max_results=5, topic="news", include_answer=False)
+    model = (model_factory or ChatOpenAI)(model=_MODEL, temperature=0)
+
+    def _conclude(inputs: dict) -> dict:
+        raw = search.invoke({"query": inputs["query"]})
+        snippets = _snippets(raw)
+        message = model.invoke(
+            [HumanMessage(content=goldmine_conclusion_prompt(ticker, quarter, snippets))]
+        )
+        return {
+            "conclusion": _message_text(message),
+            "sources": [{"title": item["title"], "url": item["url"]} for item in snippets if item["url"]],
+        }
+
+    return RunnableLambda(_conclude).invoke({"query": query})
+
+
 def analyze_request(body: dict, cache: dict[tuple[str, str], dict]) -> tuple[int, dict]:
     """Validate one Analyze call. Errors name the problem, not a secret."""
     ticker = str(body.get("ticker", "")).upper().strip()
@@ -243,6 +311,26 @@ def analyze_request(body: dict, cache: dict[tuple[str, str], dict]) -> tuple[int
     if key not in cache:
         try:
             cache[key] = analyze_flag(ticker, quarter)
+        except MissingCredentials as exc:
+            return 400, {"error": str(exc)}
+        except Exception:
+            return 502, {"error": "The search did not finish. Check the keys in .env and try again."}
+    saved = cache[key]
+    return 200, {"conclusion": saved["conclusion"], "sources": saved["sources"]}
+
+
+def analyze_goldmine_request(body: dict, cache: dict[tuple[str, str], dict]) -> tuple[int, dict]:
+    """Validate one goldmine Analyze call. Errors name the problem, not a secret."""
+    ticker = str(body.get("ticker", "")).upper().strip()
+    quarter = str(body.get("quarter", "")).upper().strip()
+    if not _TICKER.fullmatch(ticker):
+        return 400, {"error": "Ticker is not a symbol."}
+    if not _QUARTER.fullmatch(quarter):
+        return 400, {"error": "Quarter must look like 2026Q3."}
+    key = (ticker, quarter)
+    if key not in cache:
+        try:
+            cache[key] = analyze_goldmine(ticker, quarter)
         except MissingCredentials as exc:
             return 400, {"error": str(exc)}
         except Exception:

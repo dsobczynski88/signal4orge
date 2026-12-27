@@ -7,7 +7,7 @@ inside that universe. A name is flagged when its score is in the highest tenth
 of that mid-large quarter.
 
 The first view is every flagged name, highest score first. The second view is
-last quarter's top-gainer distribution across score bands. Band 10 is the
+last quarter's top-gainer hit rate inside each score band. Band 10 is the
 highest score.
 
 Historical display quarters use the walk-forward scores. The live quarter is
@@ -206,26 +206,27 @@ def _finite(value: object) -> float | None:
 
 
 def gainer_distribution(universe: pd.DataFrame, complete: bool) -> list[dict]:
-    """Where last quarter's top gainers landed across score bands.
+    """Hit rate of last quarter's top gainers inside each score band.
 
     A top gainer is a realized return in the top 10% of that quarter's $2
-    billion universe. Share is the band's top-gainer count divided by all top
-    gainers that quarter.
+    billion universe. Top gainer share is the band's top-gainer count divided
+    by the number of tickers in that band.
     """
     if universe.empty or not complete or universe["score_band"].isna().all():
         return []
     gainers = universe.loc[universe["top_gainer"].astype(bool)]
-    total = int(len(gainers))
     rows = []
     bands = sorted({int(value) for value in universe["score_band"].dropna()})
     for band in bands:
-        landed = int(((gainers["score_band"] == band)).sum()) if total else 0
+        in_band = universe["score_band"] == band
+        tickers = int(in_band.sum())
+        landed = int((gainers["score_band"] == band).sum())
         rows.append(
             {
                 "band": band,
                 "gainers_in_band": landed,
-                "gainers_total": total,
-                "share": None if total == 0 else float(landed / total),
+                "tickers_in_band": tickers,
+                "share": None if tickers == 0 else float(landed / tickers),
             }
         )
     return rows
@@ -431,10 +432,10 @@ def render_html(payload: dict) -> str:
 </div>
 
 <h2>Last quarter's results: Top Gainers Distribution</h2>
-<p class="note" id="last-note">A top gainer is a realized return in the top 10% of last quarter's $2 billion universe. Band 10 is the highest goldmine score. Share is the band's top-gainer count divided by all top gainers that quarter.</p>
+<p class="note" id="last-note">A top gainer is a realized return in the top 10% of last quarter's $2 billion universe. Band 10 is the highest goldmine score. Top gainer share is the number of top gainers in that band divided by the number of tickers in that band.</p>
 <div class="band-scroll">
 <table>
-  <thead><tr><th class="num">Band</th><th class="num">Top gainers in band</th><th class="num">All top gainers</th><th class="num">Share</th></tr></thead>
+  <thead><tr><th class="num">Band</th><th class="num">Top gainers in band</th><th class="num">Total tickers in band</th><th class="num">Top gainer share</th></tr></thead>
   <tbody id="gainers"></tbody>
 </table>
 </div>
@@ -549,7 +550,7 @@ function renderGainers() {{
     emptyRow(body, 4, "Last quarter's returns are not finished.");
     return;
   }}
-  note.textContent = "Last quarter is " + last.quarter + ". A top gainer is a realized return in the top 10% of that quarter's $2 billion universe. Band 10 is the highest goldmine score. Share is the band's top-gainer count divided by all top gainers that quarter.";
+  note.textContent = "Last quarter is " + last.quarter + ". A top gainer is a realized return in the top 10% of that quarter's $2 billion universe. Band 10 is the highest goldmine score. Top gainer share is the number of top gainers in that band divided by the number of tickers in that band.";
   const bands = last.bands || [];
   if (!bands.length) {{
     emptyRow(body, 4, "No score bands for last quarter.");
@@ -559,7 +560,7 @@ function renderGainers() {{
     const tr = document.createElement("tr");
     tr.appendChild(cell(String(row.band), "num"));
     tr.appendChild(cell(String(row.gainers_in_band), "num"));
-    tr.appendChild(cell(String(row.gainers_total), "num"));
+    tr.appendChild(cell(String(row.tickers_in_band), "num"));
     tr.appendChild(cell(pct(row.share), "num"));
     body.appendChild(tr);
   }}
@@ -808,7 +809,7 @@ def serve_report(html_path: Path, port: int = SERVE_PORT) -> None:
     """Serve the report on localhost and answer Analyze without sending either API key."""
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-    from research.agents.pipeline import analyze_request
+    from research.agents.pipeline import analyze_goldmine_request
 
     page = html_path.read_bytes()
     cache: dict[tuple[str, str], dict] = {}
@@ -835,7 +836,7 @@ def serve_report(html_path: Path, port: int = SERVE_PORT) -> None:
             if not isinstance(body, dict):
                 self._bytes(400, "application/json", b'{"error":"Send a JSON object with ticker and quarter."}')
                 return
-            status, payload = analyze_request(body, cache)
+            status, payload = analyze_goldmine_request(body, cache)
             self._bytes(status, "application/json", json.dumps(payload).encode("utf-8"))
 
         def _bytes(self, status: int, content_type: str, payload: bytes) -> None:

@@ -7,8 +7,12 @@ import pytest
 from research.agents.pipeline import (
     MissingCredentials,
     analyze_flag,
+    analyze_goldmine,
+    analyze_goldmine_request,
     analyze_request,
     conclusion_prompt,
+    goldmine_conclusion_prompt,
+    goldmine_search_query,
     search_query,
 )
 
@@ -128,5 +132,102 @@ def test_request_caches_and_rejects_a_bad_ticker(monkeypatch):
     assert again == 200
     assert calls["n"] == 1
     bad, error = analyze_request({"ticker": "not a ticker", "quarter": "2026Q3"}, cache)
+    assert bad == 400
+    assert "present" not in error["error"]
+
+
+def test_goldmine_search_query_names_growth_filings_and_the_flag():
+    text = goldmine_search_query("AAA", "2026Q4")
+    assert "AAA" in text
+    assert "2026Q4" in text
+    assert "filings" in text
+    assert "growth" in text
+    assert "financial condition" in text
+    assert "flagged by the goldmine model" in text
+    assert "worst 10%" not in text
+
+
+def test_goldmine_prompt_asks_for_gold_or_landmine():
+    text = goldmine_conclusion_prompt("AAA", "2026Q4", [])
+    assert "No search results." in text
+    assert "financial promise" in text
+    assert "high growth potential" in text
+    assert "Gold or Landmine" in text
+    assert "worst 10%" not in text
+
+
+def test_goldmine_analyze_sends_snippets_and_hides_keys(monkeypatch):
+    monkeypatch.setattr("research.agents.pipeline._load_env", lambda: None)
+    monkeypatch.setenv("TAVILY_API_KEY", "test-tavily-secret")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-secret")
+    seen = {}
+
+    class FakeSearch:
+        def __init__(self, **kwargs):
+            seen["search"] = kwargs
+
+        def invoke(self, payload):
+            seen["query"] = payload["query"]
+            return {
+                "results": [
+                    {
+                        "title": "Revenue rose",
+                        "url": "https://example.com/aaa",
+                        "content": "The company raised guidance after a strong quarter.",
+                    }
+                ]
+            }
+
+    class FakeModel:
+        def __init__(self, **kwargs):
+            seen["model"] = kwargs
+
+        def invoke(self, messages):
+            seen["prompt"] = messages[0].content
+            return type("Reply", (), {"content": "Gold. Guidance and growth both improved."})()
+
+    result = analyze_goldmine("AAA", "2026Q4", search_factory=FakeSearch, model_factory=FakeModel)
+    assert result["conclusion"].startswith("Gold")
+    assert result["sources"] == [{"title": "Revenue rose", "url": "https://example.com/aaa"}]
+    assert "flagged by the goldmine model" in seen["prompt"]
+    assert "The company raised guidance" in seen["prompt"]
+    assert "AAA" in seen["query"]
+    blob = json.dumps(result)
+    assert "test-tavily-secret" not in blob
+    assert "test-openai-secret" not in blob
+    assert seen["model"]["model"] == "gpt-4o-mini"
+
+
+def test_goldmine_request_caches_and_rejects_a_bad_ticker(monkeypatch):
+    monkeypatch.setattr("research.agents.pipeline._load_env", lambda: None)
+    monkeypatch.setenv("TAVILY_API_KEY", "present")
+    monkeypatch.setenv("OPENAI_API_KEY", "present")
+    calls = {"n": 0}
+
+    class FakeSearch:
+        def __init__(self, **kwargs):
+            pass
+
+        def invoke(self, payload):
+            calls["n"] += 1
+            return {"results": [{"title": "Note", "url": "https://example.com/n", "content": "A filing."}]}
+
+    class FakeModel:
+        def __init__(self, **kwargs):
+            pass
+
+        def invoke(self, messages):
+            return type("Reply", (), {"content": "Landmine. The filing shows slowing growth."})()
+
+    monkeypatch.setattr("research.agents.pipeline.TavilySearch", FakeSearch)
+    monkeypatch.setattr("research.agents.pipeline.ChatOpenAI", FakeModel)
+    cache: dict = {}
+    status, payload = analyze_goldmine_request({"ticker": "aaa", "quarter": "2026q3"}, cache)
+    assert status == 200
+    assert payload["conclusion"].startswith("Landmine")
+    again, _ = analyze_goldmine_request({"ticker": "AAA", "quarter": "2026Q3"}, cache)
+    assert again == 200
+    assert calls["n"] == 1
+    bad, error = analyze_goldmine_request({"ticker": "not a ticker", "quarter": "2026Q3"}, cache)
     assert bad == 400
     assert "present" not in error["error"]

@@ -101,13 +101,13 @@ def test_last_quarter_gainer_distribution_shares():
     assert last["quarter"] == "2026Q2"
     assert last["complete"]
     assert last["gainers_total"] == expected
-    shares = [row["share"] for row in last["bands"]]
-    assert abs(sum(shares) - 1) < 1e-9
     band10 = next(row for row in last["bands"] if row["band"] == 10)
-    assert band10["gainers_total"] == expected
+    assert band10["tickers_in_band"] == int((universe["score_band"] == 10).sum())
     assert band10["gainers_in_band"] >= 1
-    assert band10["share"] == band10["gainers_in_band"] / expected
-    assert gainer_distribution(universe, True)[-1]["gainers_total"] == expected
+    assert band10["share"] == band10["gainers_in_band"] / band10["tickers_in_band"]
+    for row in last["bands"]:
+        assert row["share"] == row["gainers_in_band"] / row["tickers_in_band"]
+    assert gainer_distribution(universe, True)[-1]["tickers_in_band"] == band10["tickers_in_band"]
 
 
 def test_unfinished_last_quarter_hides_the_distribution():
@@ -146,6 +146,9 @@ def test_render_html_uses_the_goldmine_title():
     html = render_html(payload)
     assert "signal4orge: Quarterly goldmining results" in html
     assert "Last quarter's results: Top Gainers Distribution" in html
+    assert "Total tickers in band" in html
+    assert "Top gainer share" in html
+    assert "All top gainers" not in html
     assert "Prediction quarter" in html
     assert "Analyze" in html
     assert "High-mover report" not in html

@@ -2,6 +2,8 @@
 
 This is the walkthrough for the landmine study. It is written so you can explain the workflow after one read: what the model is asked to do, which earlier signalforge3 results shaped that question, what had to be repaired in the data, why each rung from B0 to B4 stayed, and how the production champion differs from the study.
 
+The current quarterly product is goldmine. Those notebooks live in [research/reports/goldmine/notebooks/](../reports/goldmine/notebooks/), and the goldmine training walkthrough is [research/reports/goldmine/training_guide.md](../reports/goldmine/training_guide.md). This guide stays the landmine lab.
+
 The lab is five notebooks in [notebooks/](notebooks/):
 
 1. [01_row_and_labels.ipynb](notebooks/01_row_and_labels.ipynb) reads one company-quarter, the label statuses, and the split-correction check.
