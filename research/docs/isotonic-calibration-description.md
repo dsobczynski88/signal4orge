@@ -14,6 +14,18 @@ That raw score is still a ranking number. The isotonic map asks a different ques
 
 That share becomes the published score.
 
+## Which models the map is for
+
+Isotonic calibration is a map from a raw score to the rate that actually happened. Any classifier that outputs a score can use it, including a tree and a logistic regression.
+
+Goldmine applies the map to the tree because a boosted tree’s raw score is mainly a ranking number. A raw `0.40` is a strong rank. It is not automatically “40% of similar names finished as goldmines.” The landmine ladder treated that as B4’s job: B3 ranked names, and B4 asked whether the published number matched the observed rate. Rank quality barely moved. Brier skill improved.
+
+A logistic regression already tries to output a probability. It fits a logistic curve and optimizes log loss, so a well-specified logit is often closer to calibrated than a tree. A second map can still help when the linear log-odds assumption is wrong, when clipping or filling shifts the probabilities, or when the 10% goldmine base rate and year-to-year changes leave the fitted curve too steep or too flat. In this repo, B0 and B1 are uncalibrated logits. Only the tree rungs get the isotonic map.
+
+Check a reliability plot on a holdout window before adding the map: bin the raw scores and compare the mean predicted probability with the observed goldmine rate. If a logit already sits near the diagonal, isotonic will change little. The goldmine flag is a within-quarter rank cut, so ranking matters more than the probability scale. If the logit is systematically high or low, calibration is appropriate. For a logistic model, Platt scaling is often the first choice because it fits a simple sigmoid and needs less calibration data. Isotonic is more flexible and can flatten stretches into ties, which this note already shows on the tree map.
+
+The same walk-forward rule still applies: fit the map on scores from quarters the preview model has not trained on, then refit the model on the full training window.
+
 ## Step 1. Fit a preview tree, then score 2022
 
 For the 2023 fold, training is everything through 2022Q4. The last four of those quarters, 2022Q1–2022Q4, are the calibration window.
