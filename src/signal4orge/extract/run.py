@@ -1,21 +1,26 @@
 """Fetch one post quarter from EDGAR and Yahoo and write that quarter's files.
 
-The universe is the CIKs already in ``data/derived/panel.parquet``. That file
-is only read. Rows for the requested quarter are written under
-``data/raw/<quarter>/`` so a later quarter does not replace them. The nowcast
-feature file in that folder is the B4 prediction input.
+The universe starts from the CIKs already in ``data/derived/panel.parquet``,
+then keeps names that can meet the $2 billion cutoff. That file is only read.
+Rows for the requested quarter are written under ``data/raw/<quarter>/`` so a
+later quarter does not replace them. The nowcast feature file in that folder
+is the goldmine prediction input.
 """
 
 from __future__ import annotations
 
 import re
+import shutil
 from datetime import date, timedelta
 from pathlib import Path
 
+import duckdb
 import httpx
 import pandas as pd
+from dotenv import load_dotenv
 
 from research.landmine import config
+from signal4orge.extract.dlq import record_failure
 from signal4orge.extract.edgar import dedupe_min_filed, fetch_companyfacts, rows_from_companyfacts_payload
 from signal4orge.extract.feature_panel import write_quarterly_feature_panel
 from signal4orge.extract.features.fundamentals import build_fundamental_features
@@ -51,6 +56,18 @@ _SHARE_COLUMNS = [
     "form",
     "accession",
 ]
+_FACT_COLUMNS = [
+    "cik",
+    "ticker",
+    "concept",
+    "unit",
+    "value",
+    "period_start",
+    "period_end",
+    "filed",
+    "form",
+    "accession",
+]
 
 
 def parse_quarter(token: str) -> QuarterRef:
@@ -68,6 +85,7 @@ def quarter_dir(quarter: str) -> Path:
 
 def extract_quarter(quarter: str, *, limit: int | None = None, force: bool = False) -> None:
     """Download one post quarter into ``data/raw/<quarter>/``."""
+    load_dotenv(config.REPO_ROOT / ".env")
     prepare_ca_bundle()
     post = parse_quarter(quarter)
     folder = quarter_dir(quarter)
@@ -78,6 +96,7 @@ def extract_quarter(quarter: str, *, limit: int | None = None, force: bool = Fal
     bars = _BarCache(config.BARS_PARQUET)
     panel_rows: list[dict] = []
     share_rows: list[dict] = []
+    fact_rows: list[dict] = []
     total = len(universe)
     replace = force
 
@@ -87,44 +106,134 @@ def extract_quarter(quarter: str, *, limit: int | None = None, force: bool = Fal
         if (cik, post.year, post.quarter) in have:
             continue
         try:
-            payload = fetch_companyfacts(cik)
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 404:
+            try:
+                payload = fetch_companyfacts(cik)
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == 404:
+                    continue
+                raise
+            facts = dedupe_min_filed(rows_from_companyfacts_payload(payload, cik=cik, ticker=ticker))
+            records = [_fact(row) for row in facts]
+            resolved = resolve_timepoint_a(post, records)
+            if resolved is None:
                 continue
-            raise
-        facts = dedupe_min_filed(rows_from_companyfacts_payload(payload, cik=cik, ticker=ticker))
-        records = [_fact(row) for row in facts]
-        resolved = resolve_timepoint_a(post, records)
-        if resolved is None:
+            as_of = resolved.timepoint_a
+            _ensure(bars, ticker, as_of - timedelta(days=EQUITY_LOOKBACK_DAYS), as_of)
+            _ensure(bars, SPY_TICKER, as_of - timedelta(days=EQUITY_LOOKBACK_DAYS), as_of)
+            _ensure(bars, VIX_TICKER, as_of - timedelta(days=VIX_LOOKBACK_DAYS), as_of)
+            row = build_panel_row(records, bars.for_features(ticker, as_of), cik=cik, ticker=ticker, post=post)
+            if row is None:
+                continue
+            panel_rows.append(panel_frame_row(row))
+            share_rows.extend(_share_rows(facts))
+            fact_rows.extend(_fact_rows(facts))
+        except Exception as exc:
+            record_failure(
+                quarter=f"{post.year}Q{post.quarter}",
+                cik=cik,
+                ticker=str(ticker),
+                error=str(exc),
+                path=RAW_ROOT.parent / "state" / "failed_extractions.jsonl",
+            )
             continue
-        as_of = resolved.timepoint_a
-        _ensure(bars, ticker, as_of - timedelta(days=EQUITY_LOOKBACK_DAYS), as_of)
-        _ensure(bars, SPY_TICKER, as_of - timedelta(days=EQUITY_LOOKBACK_DAYS), as_of)
-        _ensure(bars, VIX_TICKER, as_of - timedelta(days=VIX_LOOKBACK_DAYS), as_of)
-        row = build_panel_row(records, bars.for_features(ticker, as_of), cik=cik, ticker=ticker, post=post)
-        if row is None:
-            continue
-        panel_rows.append(panel_frame_row(row))
-        share_rows.extend(_share_rows(facts))
         if index % 250 == 0:
-            _flush_quarter(folder, panel_rows, share_rows, bars, replace)
+            _flush_quarter(folder, panel_rows, share_rows, fact_rows, bars, replace)
             replace = False
             panel_rows.clear()
             share_rows.clear()
+            fact_rows.clear()
             bars.new.clear()
             write_quarterly_feature_panel(folder)
 
-    _flush_quarter(folder, panel_rows, share_rows, bars, replace)
+    _flush_quarter(folder, panel_rows, share_rows, fact_rows, bars, replace)
+    _materialize_facts(folder)
     write_quarterly_feature_panel(folder)
 
 
 def load_universe(path) -> pd.DataFrame:
-    """One row per CIK already in the panel. Stops when the panel file is missing."""
+    """CIKs that can meet the $2 billion cutoff. Stops when the panel file is missing."""
     if not path.is_file():
         raise SystemExit(f"Missing {path}. The extract adds a quarter to an existing panel.")
     frame = pd.read_parquet(path, columns=["cik", "ticker"])
     frame["cik"] = frame["cik"].map(lambda value: str(value).zfill(10))
-    return frame.dropna(subset=["ticker"]).drop_duplicates("cik")
+    universe = frame.dropna(subset=["ticker"]).drop_duplicates("cik")
+    return _cap_candidates(universe)
+
+
+def _cap_candidates(universe: pd.DataFrame) -> pd.DataFrame:
+    """Keep names whose last cap, or latest close times shares, can reach $2 billion."""
+    from research.midlarge_return_rank import CAP_FLOOR
+
+    caps = _latest_caps()
+    implied = _implied_caps(universe)
+    kept = []
+    for cik, ticker in universe.itertuples(index=False):
+        last_cap = caps.get(cik)
+        guess = implied.get(cik)
+        if last_cap is None or last_cap >= CAP_FLOOR:
+            kept.append((cik, ticker))
+            continue
+        if guess is None or guess >= CAP_FLOOR:
+            kept.append((cik, ticker))
+    return pd.DataFrame(kept, columns=["cik", "ticker"])
+
+
+def _latest_caps() -> dict[str, float]:
+    path = config.SIZE_PARQUET
+    if not path.is_file():
+        return {}
+    frame = pd.read_parquet(path, columns=["cik", "now_q", "market_cap"])
+    frame["cik"] = frame["cik"].map(lambda value: str(value).zfill(10))
+    frame["market_cap"] = pd.to_numeric(frame["market_cap"], errors="coerce")
+    latest = frame.sort_values("now_q").groupby("cik", as_index=False).tail(1)
+    return {
+        str(cik): float(cap)
+        for cik, cap in latest[["cik", "market_cap"]].itertuples(index=False, name=None)
+        if pd.notna(cap)
+    }
+
+
+def _implied_caps(universe: pd.DataFrame) -> dict[str, float]:
+    closes = _latest_closes()
+    shares = _latest_shares()
+    implied: dict[str, float] = {}
+    for cik, ticker in universe.itertuples(index=False):
+        close = closes.get(str(ticker))
+        count = shares.get(cik)
+        if close is None or count is None:
+            continue
+        implied[cik] = float(close) * float(count)
+    return implied
+
+
+def _latest_closes() -> dict[str, float]:
+    path = config.BARS_PARQUET
+    if not path.is_file():
+        return {}
+    frame = pd.read_parquet(path, columns=["ticker", "trading_date", "close"])
+    if frame.empty:
+        return {}
+    frame["trading_date"] = pd.to_datetime(frame["trading_date"])
+    latest = frame.sort_values("trading_date").groupby("ticker", as_index=False).tail(1)
+    return {
+        str(ticker): float(close)
+        for ticker, close in latest[["ticker", "close"]].itertuples(index=False, name=None)
+        if pd.notna(close)
+    }
+
+
+def _latest_shares() -> dict[str, float]:
+    path = config.SHARES_PARQUET
+    if not path.is_file():
+        return {}
+    frame = pd.read_parquet(path, columns=["cik", "filed", "value"])
+    if frame.empty:
+        return {}
+    frame["cik"] = frame["cik"].map(lambda value: str(value).zfill(10))
+    frame["filed"] = pd.to_datetime(frame["filed"])
+    frame["value"] = pd.to_numeric(frame["value"], errors="coerce")
+    latest = frame.dropna(subset=["value"]).sort_values("filed").groupby("cik", as_index=False).tail(1)
+    return {str(cik): float(value) for cik, value in latest[["cik", "value"]].itertuples(index=False, name=None)}
 
 
 def existing_keys(path, post: QuarterRef) -> set[tuple[str, int, int]]:
@@ -140,8 +249,8 @@ def existing_keys(path, post: QuarterRef) -> set[tuple[str, int, int]]:
 
 
 def _already_extracted(post: QuarterRef, raw_panel: Path) -> set[tuple[str, int, int]]:
-    """Names already stored for this quarter in the historical panel or this quarter's file."""
-    return existing_keys(config.PANEL_PARQUET, post) | existing_keys(raw_panel, post)
+    """Names already stored for this quarter in this quarter's raw panel."""
+    return existing_keys(raw_panel, post)
 
 
 def build_panel_row(
@@ -216,6 +325,10 @@ def _fact(row: dict) -> FactRecord:
     )
 
 
+def _fact_rows(facts: list[dict]) -> list[dict]:
+    return [{column: row.get(column) for column in _FACT_COLUMNS} for row in facts]
+
+
 def _share_rows(facts: list[dict]) -> list[dict]:
     rows = []
     for row in facts:
@@ -227,7 +340,14 @@ def _share_rows(facts: list[dict]) -> list[dict]:
     return rows
 
 
-def _flush_quarter(folder: Path, panel_rows: list[dict], share_rows: list[dict], bars: _BarCache, replace: bool) -> None:
+def _flush_quarter(
+    folder: Path,
+    panel_rows: list[dict],
+    share_rows: list[dict],
+    fact_rows: list[dict],
+    bars: _BarCache,
+    replace: bool,
+) -> None:
     """Append one batch. ``replace`` overwrites the quarter files on the first batch only."""
     _save(folder / "panel.parquet", pd.DataFrame(panel_rows), ["cik", "end_year", "end_quarter"], replace)
     _save(folder / "bars.parquet", bars.new_frame(), ["ticker", "trading_date"], replace)
@@ -237,6 +357,56 @@ def _flush_quarter(folder: Path, panel_rows: list[dict], share_rows: list[dict],
         ["cik", "concept", "period_end", "filed"],
         replace,
     )
+    _write_fact_batch(folder, fact_rows, replace)
+
+
+def _write_fact_batch(folder: Path, fact_rows: list[dict], replace: bool) -> None:
+    """Write one fact batch. Later batches stay in parts so the full file is not rewritten."""
+    parts = folder / "facts_parts"
+    if replace:
+        if parts.is_dir():
+            shutil.rmtree(parts)
+        current = folder / "facts.parquet"
+        if current.is_file():
+            current.unlink()
+    if not fact_rows:
+        return
+    frame = pd.DataFrame(fact_rows, columns=_FACT_COLUMNS)
+    if replace or not (folder / "facts.parquet").is_file():
+        frame.to_parquet(folder / "facts.parquet", index=False)
+        return
+    parts.mkdir(parents=True, exist_ok=True)
+    index = len(list(parts.glob("*.parquet")))
+    frame.to_parquet(parts / f"{index:04d}.parquet", index=False)
+
+
+def _materialize_facts(folder: Path) -> None:
+    """Combine fact parts into ``facts.parquet`` with disk spill if memory is tight."""
+    current = folder / "facts.parquet"
+    parts_dir = folder / "facts_parts"
+    parts = sorted(parts_dir.glob("*.parquet")) if parts_dir.is_dir() else []
+    sources = ([current] if current.is_file() else []) + parts
+    if len(sources) <= 1:
+        return
+    tmp_dir = folder / "duckdb_tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tmp_path = folder / "facts.parquet.tmp"
+    listed = ", ".join(f"'{path.as_posix().replace(chr(39), chr(39)+chr(39))}'" for path in sources)
+    con = duckdb.connect()
+    con.execute("SET memory_limit='512MB'")
+    con.execute(f"SET temp_directory='{tmp_dir.as_posix().replace(chr(39), chr(39)+chr(39))}'")
+    con.execute(
+        f"""
+        copy (
+            select cik, ticker, concept, unit, value, period_start, period_end, filed, form, accession
+            from read_parquet([{listed}])
+        ) to '{tmp_path.as_posix().replace(chr(39), chr(39)+chr(39))}' (format parquet)
+        """
+    )
+    tmp_path.replace(current)
+    if parts_dir.is_dir():
+        shutil.rmtree(parts_dir)
+    shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def _save(path: Path, added: pd.DataFrame, keys: list[str], force: bool) -> None:
@@ -247,10 +417,34 @@ def _save(path: Path, added: pd.DataFrame, keys: list[str], force: bool) -> None
     if force or not path.is_file():
         added.to_parquet(path, index=False)
         return
-    current = pd.read_parquet(path)
-    combined = pd.concat([current, added], ignore_index=True)
-    combined = combined.drop_duplicates(keys, keep="last")
-    combined.to_parquet(path, index=False)
+    added_path = path.with_name(path.name + ".added.parquet")
+    tmp_path = path.with_name(path.name + ".tmp")
+    added.to_parquet(added_path, index=False)
+    key_sql = ", ".join(keys)
+    current_sql = path.as_posix().replace("'", "''")
+    added_sql = added_path.as_posix().replace("'", "''")
+    tmp_sql = tmp_path.as_posix().replace("'", "''")
+    con = duckdb.connect()
+    con.execute(
+        f"""
+        copy (
+            select * exclude (src, rn)
+            from (
+                select
+                    *,
+                    row_number() over (partition by {key_sql} order by src desc) as rn
+                from (
+                    select *, 0 as src from read_parquet('{current_sql}')
+                    union all by name
+                    select *, 1 as src from read_parquet('{added_sql}')
+                )
+            )
+            where rn = 1
+        ) to '{tmp_sql}' (format parquet)
+        """
+    )
+    tmp_path.replace(path)
+    added_path.unlink(missing_ok=True)
 
 
 def _ensure(cache: _BarCache, ticker: str, start: date, end: date) -> None:

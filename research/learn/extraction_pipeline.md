@@ -1,6 +1,6 @@
 # Rebuilding a B4 row from signalforge3
 
-This is the build brief for the extract that feeds B4. It describes the commands that already exist. It does not add a job, a scheduler, or a second feature stack inside signal4orge.
+This is the build brief for the extract that feeds B4 and the goldmine nowcast. It describes the commands that already exist, including the daily extract schedule. It does not add a second feature stack inside signal4orge.
 
 Read this with [b4_training_guide.md](b4_training_guide.md). That guide says why the columns exist. This one says which command fills them, and when to run the batch so a name can be scored on the day its TimePoint A is known.
 
@@ -145,12 +145,12 @@ Use this when you want the universe already in `panel.parquet` current for one p
 ```powershell
 $env:SEC_EDGAR_USER_AGENT = "signal4orge you@email"
 uv run signal4orge extract --quarter 2026Q3
-uv run signal4orge score
+uv run python -m research.reports.goldmine.report_v5
 ```
 
-`extract` calls EDGAR companyfacts and Yahoo from this repo. It writes that quarter's rows to `data/raw/2026Q3/panel.parquet`, `bars.parquet`, and `shares.parquet`, then `data/raw/2026Q3/quarterly_feature_panel_4_2026.parquet`. That last file is one row per company for the 2026Q4 nowcast: the 39 columns B4 reads, with `fresh_at_a` marking names whose last close is within 7 days of TimePoint A. The historical files in `data/derived/` are not rewritten, and `signal4orge score` still reads those derived files rather than this quarter file. `--limit 1` tries a single CIK. `--force` replaces that quarter's folder. A company with no periodic filing is skipped.
+`extract` calls EDGAR companyfacts and Yahoo from this repo. It writes that quarter's rows to `data/raw/2026Q3/panel.parquet`, `bars.parquet`, `shares.parquet`, and `facts.parquet`, then `data/raw/2026Q3/quarterly_feature_panel_4_2026.parquet`. That last file is the 2026Q4 nowcast: the 39 columns B4 reads, with `fresh_at_a` marking names whose last close is within 7 days of TimePoint A, and only names whose market cap at A is at least $2 billion. The historical files in `data/derived/` are not rewritten. Goldmine scores the live nowcast from that quarter file. `--limit 1` tries a single CIK. `--force` replaces that quarter's folder. A company with no periodic filing is skipped. The daily landing path is in [research/docs/daily-pull.md](../docs/daily-pull.md).
 
-`prepare` is still the way to rebuild `panel.parquet`, `bars.parquet`, and `shares_facts.parquet` from the old signalforge3 CSV dumps. Extract does not read those dumps.
+`prepare` is still the way to rebuild `panel.parquet`, `bars.parquet`, and `shares_facts.parquet` from the old signalforge3 CSV dumps. Extract does not read those dumps. Do not recopy `feature_panel.csv` through `prepare` to repair 2012+ fundamentals. That CSV still holds the sparse ratios. Use `research.landmine.recompute_fundamentals`, then labels and size features. That repair is in [research/docs/fundamentals-rebuild.md](../docs/fundamentals-rebuild.md).
 
 Postgres, news, sentiment, Polygon, sectors, and a second set of feature formulas were not ported. The 29 panel formulas in `src/signal4orge/extract/features/` are the signalforge3 formulas, copied rather than rewritten. The 10 size columns stay in `research/landmine/size_features.py`.
 
@@ -160,8 +160,8 @@ TimePoint A is per company. One quarter-end batch is late for a company that fil
 
 **Each trading day, after the cash close.**
 
-1. Run `signal4orge extract --quarter` for the post quarter that feeds the live nowcast. That calls EDGAR and Yahoo, including `SPY` and `^VIX`. A company whose 10-Q is already in gets a row. A company that has not filed is skipped, and its old row is left alone.
-2. Score the nowcast quarter once `fresh_at_a` is true for the names whose A has been reached. Until `SCORE_QUARTER` points at that nowcast quarter, `signal4orge score` will keep writing the quarter named in `spec.py`.
+1. Run `signal4orge extract --quarter` for the post quarter that feeds the live nowcast. That calls EDGAR and Yahoo, including `SPY` and `^VIX`, for names that can meet the $2 billion cutoff. A company whose 10-Q is already in gets a row. A company that has not filed is skipped, and its old row is left alone. One or two new filings still land.
+2. Rebuild the goldmine v5 report. It scores fresh $2 billion names from the live nowcast panel when `timepoint_a` is on or before today.
 
 **What "the day A is known" means in this batch.**
 
@@ -169,7 +169,7 @@ TimePoint A is per company. One quarter-end batch is late for a company that fil
 - The next morning's `extract` run is the first run that can see that filing. The score after that run finishes is the first score that includes the name.
 - A name with no bar within 7 days of A stays out via `fresh_at_a`, even if the panel row exists. The daily bar refresh is what keeps that from happening on ordinary names.
 
-No Task Scheduler entry, cron job, or per-CIK worker is part of this repo. The cadence above is the command list and the trigger. Wire it to a scheduler in a later session if you want it to run unattended. When you do, keep one run at a time: the export and the parquet rebuild are full-table writes, and two overlapping runs will tear `data/derived/`.
+Schedule `scripts/run_extract.ps1` in Windows Task Scheduler for after the cash close. Pass the live post quarter, `2026Q3` through the 2026Q4 filing season, then `2026Q4` for 2027Q1. Add `-Report` to rebuild the goldmine page after extract. Keep one run at a time: two overlapping extracts will tear the quarter parquet files. After the nowcast quarter ends, run `signal4orge mature --quarter` before the next goldmine study fit. Daily extract does not rewrite `data/derived/`.
 
 ## What a later session should not invent
 

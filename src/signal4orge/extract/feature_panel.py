@@ -120,6 +120,12 @@ def _assemble(panel: pd.DataFrame, folder: Path) -> pd.DataFrame:
     for name in feature_columns(True):
         if name not in frame.columns:
             frame[name] = np.nan
+    from research.midlarge_return_rank import CAP_FLOOR
+
+    cap = pd.to_numeric(frame["market_cap"], errors="coerce")
+    logged = pd.to_numeric(frame["log_market_cap"], errors="coerce")
+    cap = cap.where(cap.notna() & (cap > 0), np.exp(logged))
+    frame = frame.loc[cap >= CAP_FLOOR].copy()
     return frame[list(_KEYS) + list(feature_columns(True))]
 
 

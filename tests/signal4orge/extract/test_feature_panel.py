@@ -58,7 +58,7 @@ def _folder(tmp_path, *, correction: bool) -> None:
             "cik": "0000001750",
             "ticker": "AIR",
             "concept": "CommonStockSharesOutstanding",
-            "value": [100.0, 100.0, 100.0, 100.0, 200.0],
+            "value": [200_000_000.0, 200_000_000.0, 200_000_000.0, 200_000_000.0, 400_000_000.0],
             "period_start": [end - pd.Timedelta(days=90) for end in ends],
             "period_end": ends,
             "filed": filed,
@@ -85,10 +85,10 @@ def test_feature_panel_has_the_39_columns_and_the_split_correction(monkeypatch, 
     assert frame["fresh_at_a"].tolist() == [True]
     assert frame["book_to_market"].iloc[0] == 1.0
     assert frame["earnings_yield"].iloc[0] == 0.1
-    assert np.isclose(frame["log_market_cap"].iloc[0], np.log(2000))
+    assert np.isclose(frame["log_market_cap"].iloc[0], np.log(4_000_000_000))
     assert np.isclose(frame["log_price"].iloc[0], np.log(20))
     assert np.isclose(frame["log_dollar_volume_60d"].iloc[0], np.log1p(10000))
-    assert np.isclose(frame["turnover_60d"].iloc[0], 5)
+    assert np.isclose(frame["turnover_60d"].iloc[0], 10000 / 4_000_000_000)
     assert frame["price_under_5"].iloc[0] == 0.0
 
 
@@ -99,8 +99,19 @@ def test_feature_panel_leaves_valuation_uncorrected_when_the_check_failed(monkey
     frame = pd.read_parquet(write_quarterly_feature_panel(tmp_path)[0])
     assert frame["book_to_market"].iloc[0] == 2.0
     assert frame["earnings_yield"].iloc[0] == 0.2
-    assert np.isclose(frame["log_market_cap"].iloc[0], np.log(2000))
+    assert np.isclose(frame["log_market_cap"].iloc[0], np.log(4_000_000_000))
 
 
 def test_missing_panel_writes_nothing(tmp_path):
     assert write_quarterly_feature_panel(tmp_path) == []
+
+
+def test_feature_panel_drops_a_name_below_two_billion(monkeypatch, tmp_path):
+    _folder(tmp_path, correction=True)
+    shares = pd.read_parquet(tmp_path / "shares.parquet")
+    shares["value"] = shares["value"] / 10
+    shares.to_parquet(tmp_path / "shares.parquet", index=False)
+    monkeypatch.setattr(config, "BARS_PARQUET", tmp_path / "missing-bars.parquet")
+    monkeypatch.setattr(config, "SIZE_VALIDATION_JSON", tmp_path / "size_validation.json")
+    frame = pd.read_parquet(write_quarterly_feature_panel(tmp_path)[0])
+    assert frame.empty

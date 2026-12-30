@@ -53,6 +53,7 @@ from research.reports.goldmine.study import (
     prepare_training_frame,
     score_rows,
 )
+from signal4orge.data.frame import load_live_features
 from signal4orge.serialization import load_object
 
 REPO = Path(__file__).resolve().parents[3]
@@ -749,7 +750,8 @@ def build_report(
         raise SystemExit(f"Goldmine model file is missing {', '.join(missing)}.")
     available = {quarter_label(int(value)) for value in frame["now_q"].dropna().unique()}
     available.update(walk["quarter"].astype(str).unique())
-    if Q4_PANEL.is_file():
+    live = load_live_features("2026Q3", as_of=today)
+    if Q4_PANEL.is_file() or len(live):
         available.add(Q4_QUARTER)
     needed = quarters_needed(available)
     if not needed:
@@ -774,14 +776,11 @@ def build_report(
         scored[quarter] = score_rows(rows, q3_artifact)
         print(f"{quarter}: {len(scored[quarter])} scored with a fit through {q3_artifact['train_through']}")
 
-    if Q4_PANEL.is_file():
-        panel = pd.read_parquet(Q4_PANEL)
-        if "fresh_at_a" in panel.columns:
-            panel = panel.loc[panel["fresh_at_a"].fillna(False)].copy()
-        q4 = score_rows(panel, artifact)
+    if len(live):
+        q4 = score_rows(live, artifact)
         if len(q4):
             scored[Q4_QUARTER] = q4
-            print(f"{Q4_QUARTER}: {len(q4)} fresh from {Q4_PANEL.name}")
+            print(f"{Q4_QUARTER}: {len(q4)} fresh from the live 2026Q3 feature panel")
 
     if Q3_QUARTER in scored:
         rebuilt = rebuild_q3_returns(scored[Q3_QUARTER], RAW_Q3_BARS, BARS, Q3_HORIZON)

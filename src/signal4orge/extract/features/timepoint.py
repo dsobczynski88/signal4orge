@@ -7,6 +7,9 @@ from dataclasses import dataclass
 from datetime import date
 
 PERIODIC_FORM_PRIORITY: tuple[str, ...] = ("10-Q", "10-K", "20-F", "40-F")
+# Cover-page share counts are dated a few days before the filing, often in the
+# next calendar quarter, and would otherwise beat the real fiscal quarter-end.
+_COVER_ONLY_CONCEPTS = frozenset({"EntityCommonStockSharesOutstanding"})
 
 
 @dataclass(frozen=True)
@@ -92,6 +95,26 @@ def prev_quarter(quarter: int, year: int) -> QuarterRef:
     return QuarterRef(quarter=quarter - 1, year=year)
 
 
+_PERIOD_INDEX: tuple[int, Sequence[FactRecord], dict[date, list[FactRecord]]] | None = None
+
+
+def records_by_period_end(
+    records: Sequence[FactRecord],
+) -> dict[date, list[FactRecord]]:
+    """Group facts by ``period_end`` so quarter lookup does not rescan the CIK."""
+    global _PERIOD_INDEX
+    key = id(records)
+    if _PERIOD_INDEX is not None and _PERIOD_INDEX[0] == key and _PERIOD_INDEX[1] is records:
+        return _PERIOD_INDEX[2]
+    by_end: dict[date, list[FactRecord]] = {}
+    for record in records:
+        if record.period_end is None:
+            continue
+        by_end.setdefault(record.period_end, []).append(record)
+    _PERIOD_INDEX = (key, records, by_end)
+    return by_end
+
+
 def _periodic_hit_for_period_end(
     records: Sequence[FactRecord], period_end: date
 ) -> FilingHit | None:
@@ -117,30 +140,40 @@ def _periodic_hit_for_period_end(
     return FilingHit(form=form, filed=filed)
 
 
+def _has_statement_fact(group: Sequence[FactRecord]) -> bool:
+    """True when the period end has a us-gaap statement fact, not only cover shares."""
+    return any(
+        record.concept and record.concept not in _COVER_ONLY_CONCEPTS for record in group
+    )
+
+
 def resolve_fiscal_period_end(
     records: Sequence[FactRecord], quarter: QuarterRef
 ) -> date | None:
     """Fiscal ``period_end`` in the calendar quarter that was disclosed first.
 
-    Among period ends that have a 10-Q/10-K/20-F/40-F, pick the earliest
-    periodic ``filed`` date. Ties go to the richer tag set, then the later
-    ``period_end``. An 8-K end date does not hide an earlier periodic filing.
+    Cover-page share dates are ignored. Among remaining period ends that have a
+    10-Q/10-K/20-F/40-F, pick the earliest periodic ``filed`` date. Ties go to
+    the richer tag set, then the later ``period_end``. An 8-K end date does not
+    hide an earlier periodic filing.
     """
     start, end = calendar_quarter_bounds(quarter.quarter, quarter.year)
-    by_end: dict[date, list[FactRecord]] = {}
-    for record in records:
-        if record.period_end is None or not (start <= record.period_end <= end):
-            continue
-        if normalize_form(record.form) not in PERIODIC_FORM_PRIORITY:
-            continue
-        by_end.setdefault(record.period_end, []).append(record)
     chosen: date | None = None
     chosen_key: tuple[date, int, int] | None = None
-    for period_end, group in by_end.items():
-        hit = _periodic_hit_for_period_end(group, period_end)
+    for period_end, group in records_by_period_end(records).items():
+        if not (start <= period_end <= end):
+            continue
+        periodic = [
+            record
+            for record in group
+            if normalize_form(record.form) in PERIODIC_FORM_PRIORITY
+        ]
+        if not periodic or not _has_statement_fact(periodic):
+            continue
+        hit = _periodic_hit_for_period_end(periodic, period_end)
         if hit is None:
             continue
-        n_tags = len({record.concept for record in group if record.concept})
+        n_tags = len({record.concept for record in periodic if record.concept})
         key = (hit.filed, -n_tags, -period_end.toordinal())
         if chosen_key is None or key < chosen_key:
             chosen_key = key
@@ -155,7 +188,8 @@ def quarter_filing_hit(
     period_end = resolve_fiscal_period_end(records, quarter)
     if period_end is None:
         return None
-    return _periodic_hit_for_period_end(records, period_end)
+    group = records_by_period_end(records).get(period_end, ())
+    return _periodic_hit_for_period_end(group, period_end)
 
 
 def resolve_timepoint_a(

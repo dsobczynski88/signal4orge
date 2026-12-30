@@ -107,6 +107,35 @@ class ResolveTimePointATests(unittest.TestCase):
         self.assertEqual(result.filing.filed, date(2025, 2, 15))
         self.assertEqual(result.timepoint_a, date(2025, 2, 15))
 
+    def test_cover_share_date_does_not_beat_the_fiscal_quarter_end(self) -> None:
+        post = QuarterRef(quarter=1, year=2024)
+        records = [
+            FactRecord(
+                concept="EntityCommonStockSharesOutstanding",
+                filed=date(2024, 2, 2),
+                period_end=date(2024, 1, 19),
+                value=15_441_880_000.0,
+                unit="shares",
+                form="10-Q",
+            ),
+            _fact(
+                period_end=date(2024, 3, 30),
+                filed=date(2024, 5, 3),
+                form="10-Q",
+                concept="Revenues",
+            ),
+            _fact(
+                period_end=date(2024, 3, 30),
+                filed=date(2024, 5, 3),
+                form="10-Q",
+                concept="NetIncomeLoss",
+            ),
+        ]
+        result = resolve_timepoint_a(post, records)
+        assert result is not None
+        self.assertEqual(result.filing.filed, date(2024, 5, 3))
+        self.assertEqual(result.timepoint_a, date(2024, 5, 3))
+
     def test_earliest_disclosed_period_beats_a_later_thin_comparative(self) -> None:
         post = QuarterRef(quarter=4, year=2024)
         records = [

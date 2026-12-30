@@ -11,6 +11,8 @@ def main(argv: list[str] | None = None) -> None:
     extract.add_argument("--force", action="store_true")
     commands.add_parser("train", help="Fit on completed quarters before Q3 2026 and promote the champion if it clears.")
     commands.add_parser("score", help="Score fresh Q3 2026 names with the champion. Does not refit.")
+    mature = commands.add_parser("mature", help="Fold a finished raw quarter into derived and rebuild labels and size features.")
+    mature.add_argument("--quarter", required=True, help="Post quarter, for example 2026Q3.")
     args = parser.parse_args(argv)
     if args.command == "extract":
         from signal4orge.pipeline.extract_pipeline import ExtractPipeline
@@ -21,6 +23,11 @@ def main(argv: list[str] | None = None) -> None:
         from signal4orge.pipeline.train_pipeline import TrainPipeline
 
         TrainPipeline().run()
+        return
+    if args.command == "mature":
+        from signal4orge.pipeline.mature_pipeline import MaturePipeline
+
+        MaturePipeline().run(args.quarter)
         return
     from signal4orge.pipeline.predict_pipeline import PredictPipeline
 

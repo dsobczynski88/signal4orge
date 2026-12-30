@@ -1,12 +1,15 @@
 """One row per company and quarter, read from the files the landmine study already built."""
 
 import json
+from datetime import date
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from signal4orge.exceptions import Signal4orgeError
+from signal4orge.extract.feature_panel import nowcast_feature_panel_name
+from signal4orge.extract.features.timepoint import QuarterRef, next_quarter
 from signal4orge.model.spec import PANEL_FEATURES
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -80,6 +83,48 @@ def load_frame(path: Path | None = None) -> pd.DataFrame:
     ).astype(str)
     frame["r_clipped"] = frame["forward_return"].clip(*RETURN_CLIP)
     return frame
+
+
+def load_live_features(
+    post_quarter: str,
+    *,
+    as_of: date | None = None,
+    raw_root: Path | None = None,
+) -> pd.DataFrame:
+    """Fresh $2 billion nowcast rows whose TimePoint A is on or before ``as_of``.
+
+    Reads ``data/raw/<post>/quarterly_feature_panel_*.parquet``. A missing file
+    returns an empty frame. ``load_frame()`` is unchanged and still reads derived.
+    """
+    from research.midlarge_return_rank import CAP_FLOOR
+
+    token = post_quarter.strip().upper()
+    year = int(token[:4])
+    quarter = int(token[-1])
+    post = QuarterRef(quarter=quarter, year=year)
+    root = REPO_ROOT / "data" / "raw" if raw_root is None else raw_root
+    folder = root / token
+    now = next_quarter(post.quarter, post.year)
+    path = folder / nowcast_feature_panel_name(now.year * 4 + (now.quarter - 1))
+    if not path.is_file():
+        return pd.DataFrame()
+    frame = pd.read_parquet(path)
+    if frame.empty:
+        return frame
+    today = date.today() if as_of is None else as_of
+    frame["timepoint_a"] = pd.to_datetime(frame["timepoint_a"])
+    cap = pd.Series(np.nan, index=frame.index, dtype=float)
+    if "market_cap" in frame.columns:
+        cap = pd.to_numeric(frame["market_cap"], errors="coerce")
+    if "log_market_cap" in frame.columns:
+        logged = pd.to_numeric(frame["log_market_cap"], errors="coerce")
+        cap = cap.where(cap.notna() & (cap > 0), np.exp(logged))
+    keep = (
+        frame["fresh_at_a"].fillna(False)
+        & (frame["timepoint_a"] <= pd.Timestamp(today))
+        & (cap >= CAP_FLOOR)
+    )
+    return frame.loc[keep].copy()
 
 
 def _require_files(directory: Path, names: tuple[str, ...]) -> None:

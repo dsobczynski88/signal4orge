@@ -15,7 +15,9 @@ uv run python -m research.reports.goldmine.study
 uv run python -m research.reports.goldmine.report_v5 --serve
 ```
 
-The study writes tables and `model.joblib` under `research/reports/goldmine/`. The v5 page is `research/reports/goldmine/goldmine_report_v5.html`, served at `http://127.0.0.1:8767/`. The learning notebooks are in `research/reports/goldmine/notebooks/`. The training walkthrough is `research/reports/goldmine/training_guide.md`.
+The study writes tables and `model.joblib` under `research/reports/goldmine/`. The v5 page is `research/reports/goldmine/goldmine_report_v5.html`, served at `http://127.0.0.1:8767/`. Historical display quarters use the walk-forward scores from derived. The live nowcast is scored from `data/raw/2026Q3/` through `load_live_features("2026Q3")`. The learning notebooks are in `research/reports/goldmine/notebooks/`. The training walkthrough is `research/reports/goldmine/training_guide.md`. The EDA notebook is `notebooks/01_eda_goldmine.ipynb`.
+
+The published walk-forward numbers above come from the last goldmine study run. From 2012 on, panel fundamentals were rebuilt from the local EDGAR facts after the period-end rule stopped using cover-page share dates. Rerun `research.reports.goldmine.study` before treating those tables and `model.joblib` as trained on the restored ratios.
 
 Analyze on the goldmine page asks whether a flagged name shows financial promise, high growth potential, and looks like gold rather than a landmine. The landmine report still uses the older landmine Analyze prompt.
 
@@ -37,12 +39,14 @@ uv run python -m research.landmine_report_v3 --serve
 
 | Command | Result |
 |---|---|
-| `extract --quarter 2026Q3` | Filings and prices for the post quarter, written under `data/raw/2026Q3/`. The feature file is the 2026Q4 nowcast. |
+| `extract --quarter 2026Q3` | Filings and prices for the post quarter, written under `data/raw/2026Q3/`. Daily runs merge newly filed $2 billion names. The feature file is the 2026Q4 nowcast. |
 | `train` | A new fit on completed quarters. It replaces the champion only when the holdout is strictly better. |
 | `score` | A ranking of fresh names for the pinned score quarter. It does not refit. |
 | `landmine_report_v3 --serve` | The HTML report, served at `http://127.0.0.1:8765/` on this machine only. |
 | `research.reports.goldmine.study` | Walk-forward goldmine scores and the saved goldmine report model. |
 | `research.reports.goldmine.report_v5 --serve` | The goldmine HTML report, served at `http://127.0.0.1:8767/` on this machine only. |
+| `mature --quarter 2026Q3` | After the nowcast quarter ends, folds that raw quarter into derived and rebuilds labels and size features. |
+| `scripts/run_extract.ps1` | Task Scheduler entry for the daily extract. Pass the live post quarter. |
 
 The sections below say what the model is graded on, how the walk-forward was built, and what each command writes.
 
@@ -95,9 +99,23 @@ The file in `models/champion/` is a later, separate use of the same recipe: one 
 
 A 2023 check that shuffles one column at a time puts the stock’s own volatility after the market is removed (`idio_vol`) first, then how far the price is below its 52-week high, then how many days late the filing was. Dropping the whole price-and-risk block hurts the most. Dropping the 12 fundamental ratios as a block barely moves the score. They stay because the feature list was frozen before that check.
 
+## Rebuild the historical fundamentals
+
+The 2012–2024 goldmine rows were thin because TimePoint A’s fiscal period end could land on a DEI cover-page share date. That date often falls in the next calendar quarter and was filed with the previous 10-Q or 10-K, so income and balance-sheet facts were looked up on a day that had only a share count. The resolver now ignores cover-only period ends, then keeps the earliest-filed rule.
+
+The historical repair reads the EDGAR facts already on disk, caches them as `data/derived/fundamentals_facts.parquet`, and rewrites the 12 fundamental columns and the filing overlay from 2012 on. It does not copy `feature_panel.csv`. After that rewrite, labels and size features are rebuilt so `book_to_market_fixed` and `earnings_yield_fixed` use the restored panel values. Genuine gaps stay null: missing `GrossProfit`, missing debt tags, incomplete trailing four-quarter net income, and 20-F IFRS statements.
+
+```powershell
+uv run python -m research.landmine.recompute_fundamentals
+uv run python -m research.landmine.labels
+uv run python -m research.landmine.size_features
+```
+
+The walkthrough is [research/docs/fundamentals-rebuild.md](research/docs/fundamentals-rebuild.md).
+
 ## Extract a feature panel
 
-Extract calls EDGAR and Yahoo for one post quarter and writes that quarter’s files under `data/raw/`. The company list is the CIKs already in `data/derived/panel.parquet`. Set `SEC_EDGAR_USER_AGENT` to a real contact string first. EDGAR rejects a placeholder address.
+Extract calls EDGAR and Yahoo for one post quarter and writes that quarter’s files under `data/raw/`. The company list starts from the CIKs already in `data/derived/panel.parquet`, then keeps names that can meet the $2 billion cutoff. Set `SEC_EDGAR_USER_AGENT` to a real contact string first. EDGAR rejects a placeholder address.
 
 The `--quarter` flag is the post quarter: the quarter whose 10-Q or 10-K dates TimePoint A. The feature file is named for the nowcast quarter that follows. Extracting `2026Q3` writes the 2026Q4 panel.
 
@@ -111,9 +129,14 @@ That run writes:
 - `data/raw/2026Q3/panel.parquet` — one row per company, with the 29 filing and price features known at TimePoint A
 - `data/raw/2026Q3/bars.parquet` — daily bars downloaded for those names, plus SPY and VIX
 - `data/raw/2026Q3/shares.parquet` — share-count facts used for size
+- `data/raw/2026Q3/facts.parquet` — EDGAR facts from that pull, so a later correction does not need another download
 - `data/raw/2026Q3/quarterly_feature_panel_4_2026.parquet` — one row per company for the 2026Q4 nowcast, with the 39 B4 columns
 
-`fresh_at_a` on that last file is true when the last close is within 7 days of TimePoint A. A company with no periodic filing for the quarter is skipped. `--limit 1` tries a single CIK. `--force` replaces that quarter’s folder. A different post quarter gets its own folder. Extract leaves `data/derived/` as it found it.
+`fresh_at_a` on that last file is true when the last close is within 7 days of TimePoint A. The nowcast panel keeps a row only when market cap at A is at least $2 billion. A company with no periodic filing for the quarter is skipped. A daily run also skips a CIK that already has a row in that quarter’s raw panel. `--limit 1` tries a single CIK. `--force` replaces that quarter’s folder. A different post quarter gets its own folder. Extract leaves `data/derived/` as it found it. A pull error for one CIK is written to `data/state/failed_extractions.jsonl`, and the next run retries that name.
+
+Each trading day after the cash close, run the same extract for the live post quarter. New filings merge into that quarter’s folder. Then rebuild the goldmine report if a ranking is needed. After the nowcast quarter ends, `uv run signal4orge mature --quarter 2026Q3` folds the raw files into derived and rebuilds labels and size features. Rerun the goldmine study if that finished quarter should enter training. The daily walkthrough is [research/docs/daily-pull.md](research/docs/daily-pull.md).
+
+Windows Task Scheduler can run `scripts/run_extract.ps1` after the cash close. Pass `-Quarter 2026Q3` through the 2026Q4 filing season, then `-Quarter 2026Q4` for 2027Q1. Add `-Report` to rebuild the goldmine page after extract. Keep one run at a time.
 
 ## Run predictions
 
@@ -171,7 +194,7 @@ Sectors are read from `C:\Users\dsobc\Desktop\signalforge3\notebooks\_yahoo_sect
 
 ## Generate the goldmine report
 
-The goldmine report scores the $2 billion universe and writes one HTML file. Historical display quarters use the walk-forward scores. The live quarter is scored with `research/reports/goldmine/model.joblib`. `--serve` hosts that file on this machine so Analyze can run.
+The goldmine report scores the $2 billion universe and writes one HTML file. Historical display quarters use the walk-forward scores from derived. The live quarter is scored with `research/reports/goldmine/model.joblib` on `load_live_features("2026Q3")`: fresh $2 billion names whose TimePoint A is on or before today. `--serve` hosts that file on this machine so Analyze can run.
 
 ```powershell
 uv run python -m research.reports.goldmine.study
@@ -186,39 +209,45 @@ Without `--serve`, the same command only writes `research/reports/goldmine/goldm
 
 ## Project layout
 
-These are the folders the three commands use.
+These are the folders the commands use.
 
 ```
-src/signal4orge/          the extract, train, and score commands
+src/signal4orge/          the extract, train, score, and mature commands
   extract/                calls EDGAR and Yahoo and writes the feature panel
   pipeline/               one runner for each command
   model/                  the frozen B4 feature list and the fit
-  data/                   reads the historical frame in data/derived/
+  data/                   reads derived history and the live nowcast panel
   stages/                 fits a challenger on completed quarters
 research/                 the study, the HTML report, and the notes
   agents/                 Tavily search, then an OpenAI note, for one flagged name
   landmine/               code that built the historical frame and the screening tables
   constituents/           S&P 500, Nasdaq-100, and Dow 30 membership for the report
+  docs/                   daily pull, fundamentals rebuild, and goldmine fold notes
   notebooks/              a walkthrough of the saved study
   learn/                  the training guide and three lab notebooks
   reports/                the written record: summary, tables, and figures
   reports/goldmine/       the goldmine study, notebooks, and v5 report
   landmine_report_v3.py   writes the HTML report and can serve it
+notebooks/                the goldmine EDA teaching notebook
+scripts/                  Task Scheduler entry for the daily extract
 data/
-  derived/                the historical frame that train, score, and the report read
-  raw/                    one folder per extracted quarter, including the feature panel
+  derived/                the labeled history that train, score, and goldmine study read
+  raw/                    one folder per extracted quarter, including the live nowcast
   scores/                 the ranking written by score
+  state/                  per-CIK extract failures for the next daily retry
 models/
   champion/               the saved model that score and the report load
   challenger/             the latest train, kept until it replaces the champion
-tests/                    checks for extract, train, and score
+tests/                    checks for extract, train, score, and mature
 ```
 
-`src/signal4orge/` is the program you run. `extract/` fetches filings and prices. `pipeline/` is `extract`, `train`, and `score`. `model/` holds the 39 columns and the tree settings. `registry.py` and `serialization.py`, next to those folders, save and load the champion.
+`src/signal4orge/` is the program you run. `extract/` fetches filings and prices. `pipeline/` is `extract`, `train`, `score`, and `mature`. `model/` holds the 39 columns and the tree settings. `registry.py` and `serialization.py`, next to those folders, save and load the champion.
 
-`research/` is everything around that program. `agents/` is the Analyze pipeline: search, then a short written conclusion. `landmine/` is the study that produced the historical frame. `landmine_report_v3.py` scores fresh quarters and writes `research/landmine_report_v3.html`. `reports/goldmine/` holds the current goldmine study, notebooks, and v5 report. `constituents/` is the index lists that page counts. `notebooks/` and `learn/` explain the landmine study. `reports/` is the published screening record, including `research/reports/landmine/summary.md` and the tables under `research/reports/landmine/tables/`. GitHub's language bar skips `research/`; the application code is `src/signal4orge/`.
+`research/` is everything around that program. `agents/` is the Analyze pipeline: search, then a short written conclusion. `landmine/` is the study that produced the historical frame, including `recompute_fundamentals`. `landmine_report_v3.py` scores fresh quarters and writes `research/landmine_report_v3.html`. `reports/goldmine/` holds the current goldmine study, notebooks, and v5 report. `constituents/` is the index lists that page counts. `research/notebooks/` and `learn/` explain the landmine study. `research/docs/` holds the daily-pull, fundamentals-rebuild, and goldmine fold notes. `reports/` is the published screening record, including `research/reports/landmine/summary.md` and the tables under `research/reports/landmine/tables/`. GitHub's language bar skips `research/`; the application code is `src/signal4orge/`.
 
-`data/derived/` is the frame those commands already have. A new extract lands beside it, in `data/raw/2026Q3/`. `data/scores/` is the prediction file. `models/champion/model.joblib` is the model both `score` and the report load.
+`notebooks/01_eda_goldmine.ipynb` inspects the goldmine training table after today's prep. Extra cleaning ideas in that notebook are marked as currently not part of the data prep pipeline.
+
+`data/derived/` is the labeled history. A new extract lands beside it, in `data/raw/2026Q3/`, and stays there until `mature` after the nowcast quarter ends. `data/scores/` is the prediction file. `models/champion/model.joblib` is the model both `score` and the landmine report load. Goldmine live ranking loads `research/reports/goldmine/model.joblib`.
 
 ## Why TimePoint A is dated that way
 

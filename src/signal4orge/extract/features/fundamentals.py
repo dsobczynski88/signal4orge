@@ -12,7 +12,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import date
 
-from signal4orge.extract.features.timepoint import FactRecord, QuarterRef, prev_quarter, resolve_fiscal_period_end
+from signal4orge.extract.features.timepoint import (
+    FactRecord,
+    QuarterRef,
+    prev_quarter,
+    records_by_period_end,
+    resolve_fiscal_period_end,
+)
 
 # 16-week catch-up quarters are ~112 days. A half-year is ~180, so 120 still
 # excludes year-to-date totals.
@@ -132,6 +138,24 @@ def _earliest(records: Sequence[FactRecord]) -> FactRecord:
     return min(records, key=lambda record: record.filed)
 
 
+_CONCEPT_INDEX: tuple[int, Sequence[FactRecord], dict[tuple[str, str | None], list[FactRecord]]] | None = None
+
+
+def _records_by_concept_unit(
+    records: Sequence[FactRecord],
+) -> dict[tuple[str, str | None], list[FactRecord]]:
+    """Group facts by concept and unit so YTD subtraction does not rescan the CIK."""
+    global _CONCEPT_INDEX
+    key = id(records)
+    if _CONCEPT_INDEX is not None and _CONCEPT_INDEX[0] == key and _CONCEPT_INDEX[1] is records:
+        return _CONCEPT_INDEX[2]
+    by_key: dict[tuple[str, str | None], list[FactRecord]] = {}
+    for record in records:
+        by_key.setdefault((record.concept, record.unit), []).append(record)
+    _CONCEPT_INDEX = (key, records, by_key)
+    return by_key
+
+
 def _derive_from_longer_total(
     records: Sequence[FactRecord],
     *,
@@ -142,7 +166,9 @@ def _derive_from_longer_total(
 ) -> float | None:
     """Quarter = longer total ending now minus the prior total with the same start."""
     candidates: list[tuple[int, date, float]] = []
-    for current in records:
+    period_records = records_by_period_end(records).get(period_end, ())
+    concept_records = _records_by_concept_unit(records).get((concept, unit), ())
+    for current in period_records:
         if not _matches(
             current, concept=concept, period_end=period_end, as_of=as_of, unit=unit
         ):
@@ -152,10 +178,8 @@ def _derive_from_longer_total(
             continue
         priors = [
             record
-            for record in records
-            if record.concept == concept
-            and record.unit == unit
-            and record.period_start == current.period_start
+            for record in concept_records
+            if record.period_start == current.period_start
             and record.period_end is not None
             and record.period_end < period_end
             and (period_end - record.period_end).days >= QUARTER_MIN_DAYS
@@ -192,10 +216,11 @@ def resolve_quarterly_flow(
     """
     if period_end is None:
         return None
+    period_records = records_by_period_end(records).get(period_end, ())
     for concept in concepts:
         quarterly = [
             record
-            for record in records
+            for record in period_records
             if _matches(
                 record, concept=concept, period_end=period_end, as_of=as_of, unit=unit
             )
@@ -214,7 +239,7 @@ def resolve_quarterly_flow(
             return derived
         undated = [
             record
-            for record in records
+            for record in period_records
             if _matches(
                 record, concept=concept, period_end=period_end, as_of=as_of, unit=unit
             )
@@ -236,10 +261,11 @@ def resolve_instant_value(
     """Balance or share count at ``period_end`` with ``filed <= as_of``."""
     if period_end is None:
         return None
+    period_records = records_by_period_end(records).get(period_end, ())
     for concept in concepts:
         matches = [
             record
-            for record in records
+            for record in period_records
             if _matches(
                 record, concept=concept, period_end=period_end, as_of=as_of, unit=unit
             )

@@ -205,6 +205,42 @@ class FundamentalFeatureTests(unittest.TestCase):
         )
         self.assertIsNone(value)
 
+    def test_cover_share_date_does_not_null_roa(self) -> None:
+        as_of = date(2024, 5, 3)
+        records = [
+            FactRecord(
+                concept="EntityCommonStockSharesOutstanding",
+                unit="shares",
+                value=15_441_880_000.0,
+                period_end=date(2024, 1, 19),
+                filed=date(2024, 2, 2),
+                form="10-Q",
+            ),
+            _usd(
+                "RevenueFromContractWithCustomerExcludingAssessedTax",
+                date(2024, 3, 30),
+                date(2024, 5, 3),
+                90_753_000_000.0,
+                period_start=date(2023, 12, 31),
+            ),
+            _usd(
+                "NetIncomeLoss",
+                date(2024, 3, 30),
+                date(2024, 5, 3),
+                23_636_000_000.0,
+                period_start=date(2023, 12, 31),
+            ),
+            _usd("Assets", date(2024, 3, 30), date(2024, 5, 3), 337_411_000_000.0),
+        ]
+        features = build_fundamental_features(
+            records,
+            pre=QuarterRef(quarter=4, year=2023),
+            post=QuarterRef(quarter=1, year=2024),
+            as_of=as_of,
+        )
+        self.assertAlmostEqual(features["roa"] or 0.0, 23_636_000_000.0 / 337_411_000_000.0)
+        self.assertIsNotNone(features["net_profit_margin_post"])
+
     def test_valuation_uses_close_and_ignores_facts_after_a(self) -> None:
         as_of = date(2024, 4, 15)
         records = [

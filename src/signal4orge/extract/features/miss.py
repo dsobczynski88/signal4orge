@@ -12,6 +12,7 @@ from signal4orge.extract.features.timepoint import (
     calendar_quarter_start,
     next_quarter,
     normalize_form,
+    records_by_period_end,
     resolve_fiscal_period_end,
 )
 
@@ -58,10 +59,9 @@ def n_gaap_tags_present(
         return 0.0
     concepts = {
         record.concept
-        for record in records
+        for record in records_by_period_end(records).get(period_end, ())
         if (
-            record.period_end == period_end
-            and record.filed <= as_of
+            record.filed <= as_of
             and record.value is not None
             and record.concept
         )
