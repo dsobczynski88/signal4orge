@@ -15,7 +15,6 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 from scipy.stats import spearmanr
 from sklearn.metrics import roc_auc_score
@@ -25,21 +24,24 @@ REPO_ROOT = STUDY_DIR.parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from research.landmine_report_v3 import SECTORS, canon, load_sectors  # noqa: E402
 from research.midlarge_return_rank import (  # noqa: E402
-    CAP_FLOOR,
     EXTRA_QUARTERS,
-    LISTINGS,
     MIN_NAMES,
     TEST_YEARS,
-    TRAIN_START_YEAR,
     assign_bands,
-    load_listings,
 )
-from signal4orge.data.frame import load_frame, split_correction_validated  # noqa: E402
+from signal4orge.data.frame import (  # noqa: E402
+    TARGET,
+    add_goldmine_label,
+    add_sector,
+    attach_listings,
+    goldmine_spec,
+    labeled_universe,
+    midlarge_mask,
+    prepare_training_frame,
+)
 from signal4orge.model.spec import (  # noqa: E402
     ModelSpec,
-    feature_columns,
     fit_model,
     predict,
     quarter_index,
@@ -47,9 +49,19 @@ from signal4orge.model.spec import (  # noqa: E402
 )
 from signal4orge.serialization import save_object  # noqa: E402
 
-TARGET = "y_goldmine"
 MODEL_PATH = STUDY_DIR / "model.joblib"
 SCORE_QUARTER = "2026Q4"
+
+__all__ = [
+    "TARGET",
+    "add_goldmine_label",
+    "add_sector",
+    "attach_listings",
+    "goldmine_spec",
+    "labeled_universe",
+    "midlarge_mask",
+    "prepare_training_frame",
+]
 
 
 def test_quarters() -> list[tuple[str, int]]:
@@ -63,101 +75,6 @@ def test_quarters() -> list[tuple[str, int]]:
     for label in EXTRA_QUARTERS:
         pairs.append((label, start_2026))
     return pairs
-
-
-def midlarge_mask(rows: pd.DataFrame) -> pd.Series:
-    """Fresh NYSE and Nasdaq names worth at least $2 billion."""
-    if "market_cap" in rows.columns:
-        cap = pd.to_numeric(rows["market_cap"], errors="coerce")
-    else:
-        cap = pd.Series(np.nan, index=rows.index, dtype=float)
-    if "log_market_cap" in rows.columns:
-        logged = pd.to_numeric(rows["log_market_cap"], errors="coerce")
-        cap = cap.where(cap.notna() & (cap > 0), np.exp(logged))
-    cap = cap.where(cap > 0)
-    exchange = rows["exchange"] if "exchange" in rows.columns else pd.Series("", index=rows.index)
-    fresh = rows["fresh_at_a"].fillna(False) if "fresh_at_a" in rows.columns else pd.Series(True, index=rows.index)
-    year_ok = rows["now_year"] >= TRAIN_START_YEAR if "now_year" in rows.columns else pd.Series(True, index=rows.index)
-    return fresh & exchange.isin(LISTINGS) & (cap >= CAP_FLOOR) & year_ok
-
-
-def attach_listings(frame: pd.DataFrame, listings: pd.DataFrame) -> pd.DataFrame:
-    rows = frame.copy()
-    rows["ticker"] = rows["ticker"].map(canon)
-    return rows.merge(listings, on="ticker", how="left")
-
-
-def add_sector(
-    universe: pd.DataFrame,
-    sector_columns: list[str] | None = None,
-    sectors: pd.DataFrame | None = None,
-) -> tuple[pd.DataFrame, list[str]]:
-    """One-hot the current Yahoo sector. A missing label is Unknown.
-
-    When `sector_columns` is given, the same dummy columns are kept, and a
-    sector that was absent at fit time is left as all zeros.
-    """
-    labels = load_sectors(SECTORS) if sectors is None else sectors
-    out = universe.copy()
-    out["ticker"] = out["ticker"].map(canon)
-    if labels.empty:
-        out["sector"] = "Unknown"
-    else:
-        mapped = labels.copy()
-        mapped["ticker"] = mapped["ticker"].map(canon)
-        mapped = mapped.drop_duplicates("ticker")[["ticker", "sector"]]
-        out = out.drop(columns=["sector"], errors="ignore").merge(mapped, on="ticker", how="left")
-        out["sector"] = out["sector"].fillna("Unknown")
-    dummies = pd.get_dummies(out["sector"], prefix="sector", dtype=float)
-    if sector_columns is None:
-        names = list(dummies.columns)
-    else:
-        names = list(sector_columns)
-        for name in names:
-            if name not in dummies.columns:
-                dummies[name] = 0.0
-        dummies = dummies.reindex(columns=names, fill_value=0.0)
-    out = pd.concat([out, dummies], axis=1)
-    return out, names
-
-
-def add_goldmine_label(universe: pd.DataFrame) -> pd.DataFrame:
-    """Top 10% of realized return inside each quarter of this $2 billion universe."""
-    out = universe.copy()
-    known = out["forward_return"].notna()
-    pct = out.loc[known].groupby("now_q")["forward_return"].rank(pct=True, method="average")
-    out[TARGET] = pd.NA
-    out.loc[known, TARGET] = (pct >= 0.90).astype(float)
-    counts = out.loc[known].groupby("now_q")["forward_return"].transform("size")
-    too_small = known.copy()
-    too_small.loc[known] = counts < MIN_NAMES
-    out.loc[too_small, TARGET] = pd.NA
-    return out
-
-
-def labeled_universe(frame: pd.DataFrame | None = None, listings: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Mid-large rows that have a realized return, with the goldmine label."""
-    rows = load_frame() if frame is None else frame
-    listed = attach_listings(rows, load_listings() if listings is None else listings)
-    kept = listed.loc[
-        midlarge_mask(listed) & listed["forward_return"].notna() & listed["r_clipped"].notna()
-    ].copy()
-    return add_goldmine_label(kept)
-
-
-def goldmine_spec(features: tuple[str, ...], sector_names: list[str]) -> ModelSpec:
-    return ModelSpec(name="goldmine", features=tuple(features) + tuple(sector_names))
-
-
-def prepare_training_frame() -> tuple[pd.DataFrame, ModelSpec, list[str], tuple[str, ...]]:
-    """Labeled mid-large universe, sector dummies, and the goldmine spec."""
-    features = feature_columns(split_correction_validated())
-    universe = labeled_universe()
-    universe = universe.loc[universe[TARGET].notna()].copy()
-    universe[TARGET] = universe[TARGET].astype(float)
-    with_sector, sector_names = add_sector(universe)
-    spec = goldmine_spec(features, sector_names)
-    return with_sector, spec, sector_names, features
 
 
 def score_study(universe: pd.DataFrame, spec: ModelSpec) -> pd.DataFrame:
