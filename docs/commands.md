@@ -19,6 +19,9 @@ The study reads `data/derived/` and the SEC exchange list. After a fundamentals 
 Run from the repo root:
 
 - `notebooks/01_eda_goldmine.ipynb` — EDA on today's prep. Extra cleaning ideas are marked as currently not part of the data prep pipeline.
+- `notebooks/02_goldmine_prep_and_models.ipynb` — Applies those extras, scores logistic regression against B4, and records whether the extras helped.
+
+The prep-recommendation decision after that notebook is [research/docs/goldmine-prep-recommendations.md](../research/docs/goldmine-prep-recommendations.md).
 - `research/reports/goldmine/notebooks/01_universe_and_label.ipynb`
 - `research/reports/goldmine/notebooks/02_features_and_one_fold.ipynb`
 - `research/reports/goldmine/notebooks/03_walk_forward_and_capability.ipynb`

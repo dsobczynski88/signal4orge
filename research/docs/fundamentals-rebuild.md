@@ -56,6 +56,6 @@ After the local recompute, 2012–2026 goldmine `roa` missingness is about 5%, n
 
 ## What this repair does not do
 
-It does not change the goldmine label, the $2 billion universe, or the 39+sector feature list. It does not refit `research/reports/goldmine/model.joblib` by itself. After the panel is verified, rerun `research.reports.goldmine.study` so the published tables and the live report model train on the restored fundamentals.
+It does not change the goldmine label, the $2 billion universe, or the 39+sector feature list. After the panel was verified, `research.reports.goldmine.study` was rerun on the restored fundamentals. Mean quarter AUC on that rerun is 0.707, against 0.702 on the 26 Dec fit that still saw the thin 2012–2024 ratios.
 
-The EDA notebook that inspects the restored training table is `notebooks/01_eda_goldmine.ipynb`.
+The EDA notebook that inspects the restored training table is `notebooks/01_eda_goldmine.ipynb`. The follow-on notebook that applies the EDA extras and scores them is `notebooks/02_goldmine_prep_and_models.ipynb`. The source-code decision after those scores is [goldmine-prep-recommendations.md](goldmine-prep-recommendations.md).

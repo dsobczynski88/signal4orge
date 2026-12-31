@@ -18,7 +18,7 @@ The study note is [note.md](note.md). The v5 page is [goldmine_report_v5.html](g
 - The inputs are the 39 B4 columns plus one-hot Yahoo sector. That is 51 columns, not 40. Sector comes from today's cache.
 - The score is a calibrated probability of that goldmine label. Rank 1 and score band 10 are the highest scores.
 - A flag is a within-quarter rank cut. After the model scores the quarter, a name is flagged when its average-rank score percentile is strictly above 0.90. A score sitting exactly on 0.90 stays unflagged.
-- Mean quarter AUC on this label is the number in `summary.csv`. The earlier 0.751 AUC belonged to a different cut: top 10% of the full eligible quarter, including smaller stocks.
+- Mean quarter AUC on this label is the number in `summary.csv`. After the fundamentals rebuild that number is 0.707. The earlier 0.751 AUC belonged to a different cut: top 10% of the full eligible quarter, including smaller stocks.
 - A high score raises the chance of a top-tenth finish. It does not make the median flagged return large, and flagged names still land in the worst tenth more often than a coin-flip screen would like.
 - On the v5 page, last quarter's top-gainer share in a score band is top gainers in that band divided by tickers in that band.
 
