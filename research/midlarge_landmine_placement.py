@@ -21,7 +21,7 @@ from research.midlarge_return_rank import (
     study_universe,
 )
 from signal4orge.data.frame import load_frame, split_correction_validated
-from signal4orge.model.spec import TARGET, b4_spec, fit_model, predict, quarter_index, quarter_label
+from research.landmine.tree_spec import TARGET, b4_spec, fit_model, predict, quarter_index, quarter_label
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = REPO_ROOT / "research" / "reports" / "midlarge_landmine_placement"

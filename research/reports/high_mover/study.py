@@ -28,7 +28,7 @@ from research.midlarge_return_rank import (  # noqa: E402
     study_universe,
 )
 from signal4orge.data.frame import load_frame, split_correction_validated  # noqa: E402
-from signal4orge.model.spec import TARGET, b4_spec, fit_model, predict, quarter_index, quarter_label  # noqa: E402
+from research.landmine.tree_spec import TARGET, b4_spec, fit_model, predict, quarter_index, quarter_label  # noqa: E402
 
 LARGE_MOVE = 0.20
 

@@ -1,8 +1,8 @@
 """Goldmine study for NYSE and Nasdaq names worth at least $2 billion.
 
 The label is finishing in the top 10% of that quarter's $2 billion universe.
-The model is B4 retargeted to that label: the 39 B4 columns plus one-hot Yahoo
-sector, a histogram gradient-boosting tree, and an isotonic map. A name is a
+The model is L1 logistic regression on the 39 goldmine columns plus one-hot
+Yahoo sector, after clip, median fill, missing flags, and scaling. A name is a
 goldmine flag when its score is in the highest tenth of the quarter.
 
 The test window is 2019 through 2025, plus 2026Q1 and 2026Q2. Each test year
@@ -93,10 +93,10 @@ def score_study(universe: pd.DataFrame, spec: ModelSpec) -> pd.DataFrame:
                 raise SystemExit(f"No training rows before {label}.")
             fitted[train_end] = fit_model(spec, train, TARGET, train_end)
             print(f"fit through {quarter_label(train_end - 1)}: {len(train)} rows")
-        model, iso = fitted[train_end]
+        model = fitted[train_end]
         scored = test[["ticker", "forward_return", TARGET, "sector"]].copy()
         scored["quarter"] = label
-        scored["score"] = predict(model, iso, spec, test)
+        scored["score"] = predict(model, spec, test)
         scored["score_band"] = assign_bands(scored["score"]).to_numpy()
         scored["return_band"] = assign_bands(scored["forward_return"]).to_numpy()
         scored["goldmine"] = scored["score"].rank(method="average", pct=True) > 0.9
@@ -221,9 +221,9 @@ def render_note(
     lines = [
         "# Goldmine study",
         "",
-        "This study keeps NYSE and Nasdaq names with a market cap of at least $2 billion at TimePoint A. A name is a goldmine label when its return from TimePoint A to quarter-end is in the top 10% of that quarter's $2 billion universe. The score is a B4 tree plus an isotonic map, fit to that label. The inputs are the 39 B4 columns and one-hot Yahoo sector. Sector comes from today's cache, not from the historical TimePoint A.",
+        "This study keeps NYSE and Nasdaq names with a market cap of at least $2 billion at TimePoint A. A name is a goldmine label when its return from TimePoint A to quarter-end is in the top 10% of that quarter's $2 billion universe. The score is an uncalibrated L1 logistic regression, fit to that label after clip, median fill, missing flags, and scaling. The inputs are the 39 goldmine columns and one-hot Yahoo sector. Sector comes from today's cache, not from the historical TimePoint A.",
         "",
-        f"The model reads {39 + len(sector_names)} columns: 39 B4 features and {len(sector_names)} sector dummies. A name is flagged when its score is in the highest tenth of that quarter's mid-large scores. Rank 1 and score band 10 are the highest scores.",
+        f"The model reads {39 + len(sector_names)} columns: 39 goldmine features and {len(sector_names)} sector dummies. A name is flagged when its score is in the highest tenth of that quarter's mid-large scores. Rank 1 and score band 10 are the highest scores.",
         "",
         "The test window is 2019 through 2025, plus 2026Q1 and 2026Q2. Each test year is scored by a fit on earlier quarters in the same universe. The earlier winner-label check that reached AUC 0.751 used a different cut: top 10% of the full eligible quarter, including smaller stocks. This note recomputes AUC on the within-universe goldmine label.",
         "",
@@ -268,10 +268,9 @@ def fit_before(universe: pd.DataFrame, spec: ModelSpec, sector_names: list[str],
     train = universe.loc[universe["now_q"] < start]
     if train.empty:
         raise SystemExit(f"No labeled rows before {score_quarter}.")
-    model, iso = fit_model(spec, train, TARGET, start)
+    model = fit_model(spec, train, TARGET, start)
     return {
         "model": model,
-        "iso": iso,
         "features": spec.features,
         "sector_columns": sector_names,
         "target": TARGET,
@@ -295,9 +294,9 @@ def score_rows(rows: pd.DataFrame, artifact: dict) -> pd.DataFrame:
         return rows
     sector_columns = list(artifact["sector_columns"])
     prepared, _ = add_sector(rows, sector_columns)
-    spec = ModelSpec(name="goldmine", features=tuple(artifact["features"]))
+    spec = ModelSpec(name="goldmine-logit-l1", features=tuple(artifact["features"]))
     scored = prepared.copy()
-    scored["score"] = predict(artifact["model"], artifact["iso"], spec, prepared)
+    scored["score"] = predict(artifact["model"], spec, prepared)
     return scored
 
 

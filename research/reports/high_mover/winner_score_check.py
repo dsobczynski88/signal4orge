@@ -21,7 +21,7 @@ if str(REPO_ROOT) not in sys.path:
 from research.reports.high_mover.lag_sector_check import add_lags, add_sector  # noqa: E402
 from research.midlarge_return_rank import load_listings, study_universe  # noqa: E402
 from signal4orge.data.frame import load_frame, split_correction_validated  # noqa: E402
-from signal4orge.model.spec import ModelSpec, feature_columns  # noqa: E402
+from research.landmine.tree_spec import ModelSpec, feature_columns  # noqa: E402
 
 TARGET = "y_top10"
 
@@ -138,7 +138,7 @@ def main() -> None:
 def walk_winner(spec: ModelSpec, data: pd.DataFrame, tag: str) -> pd.DataFrame:
     """Same walk-forward as the lag check, scored against the best-10% label."""
     from research.midlarge_return_rank import EXTRA_QUARTERS, MIN_NAMES, TEST_YEARS, assign_bands
-    from signal4orge.model.spec import fit_model, predict, quarter_index, quarter_label
+    from research.landmine.tree_spec import fit_model, predict, quarter_index, quarter_label
 
     pairs = []
     for year in TEST_YEARS:
