@@ -1505,7 +1505,7 @@ def _wikipedia_tickers(url: str, expected: int) -> list[str]:
 
 def score_quarter(fresh: pd.DataFrame, model, iso, features: tuple[str, ...], quarter: str) -> pd.DataFrame:
     """Score one quarter's fresh rows and flag the worst tenth of that set."""
-    from signal4orge.model.spec import ModelSpec, predict
+    from research.landmine.tree_spec import ModelSpec, predict
 
     rows = fresh.loc[fresh["now_q"] == quarter_id(quarter)].copy()
     if rows.empty:

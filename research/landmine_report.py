@@ -19,7 +19,7 @@ from pathlib import Path
 import pandas as pd
 
 from signal4orge.data.frame import load_frame
-from signal4orge.model.spec import ModelSpec, flag_riskiest_fifth, predict, quarter_index
+from research.landmine.tree_spec import ModelSpec, flag_riskiest_fifth, predict, quarter_index
 from signal4orge.serialization import load_object
 
 REPO = Path(__file__).resolve().parents[1]

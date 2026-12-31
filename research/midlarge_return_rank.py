@@ -21,7 +21,8 @@ from scipy.stats import spearmanr
 from sklearn.ensemble import HistGradientBoostingRegressor
 
 from signal4orge.data.frame import load_frame, split_correction_validated
-from signal4orge.model.spec import HGB_PARAMS, feature_columns, predict, quarter_index, quarter_label
+from research.landmine.tree_spec import HGB_PARAMS, ModelSpec, predict
+from signal4orge.model.spec import feature_columns, quarter_index, quarter_label
 from signal4orge.serialization import load_object
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -200,8 +201,6 @@ def run() -> Path:
 
 
 def _champion_spec(features: tuple[str, ...]):
-    from signal4orge.model.spec import ModelSpec
-
     return ModelSpec(name="B4", features=features)
 
 
