@@ -1,20 +1,39 @@
+"""Read saved goldmine scores. These routes do not score."""
+
+from pathlib import Path
+
+import pandas as pd
+
 from app.schemas import Score, TickerScore
+from signal4orge.goldmine_store import load_score, load_scores
 
 
-def scores_for_quarter(quarter: str, session: object) -> list[Score]:
-    """Return every served score for one quarter. Served at ``GET /scores``.
-
-    ``quarter`` is the query value, such as ``2026Q1``. ``session`` comes from
-    ``get_db``. Each ``Score`` is read from ``prediction_log``. ``pending`` is true
-    when that row has no outcome yet. This route does not call a job runner.
-    """
-    raise NotImplementedError
+def scores_for_quarter(quarter: str, directory: Path | None = None) -> list[Score]:
+    """Return every saved goldmine score for one nowcast quarter."""
+    rows = load_scores(quarter, directory)
+    return [_score_from_row(row) for _, row in rows.iterrows()]
 
 
-def score_for_ticker(ticker: str, session: object) -> TickerScore:
-    """Return the served score for one ticker. Served at ``GET /scores/{ticker}``.
+def score_for_ticker(ticker: str, quarter: str, directory: Path | None = None) -> TickerScore:
+    """Return the saved goldmine score for one ticker and quarter."""
+    row = load_score(ticker, quarter, directory)
+    score = _score_from_row(row)
+    return TickerScore(**score.__dict__)
 
-    ``ticker`` is ``PredictionLog.company``. ``session`` comes from ``get_db``.
-    This route does not call a job runner.
-    """
-    raise NotImplementedError
+
+def _score_from_row(row: pd.Series) -> Score:
+    timepoint = row.get("timepoint_a")
+    band = row.get("score_band")
+    pending = True if "forward_return" not in row.index else bool(pd.isna(row.get("forward_return")))
+    return Score(
+        ticker=str(row["ticker"]),
+        quarter=str(row["quarter"]),
+        timepoint_a=None if pd.isna(timepoint) else pd.Timestamp(timepoint).date().isoformat(),
+        score=float(row["score"]),
+        rank=int(row["rank"]),
+        goldmine_flag=bool(row["goldmine_flag"]),
+        score_band=None if pd.isna(band) else int(band),
+        model_version=str(row["model_version"]),
+        as_of=str(row["as_of"]),
+        pending=pending,
+    )

@@ -19,7 +19,7 @@ import httpx
 import pandas as pd
 from dotenv import load_dotenv
 
-from research.landmine import config
+from signal4orge import paths as config
 from signal4orge.extract.dlq import record_failure
 from signal4orge.extract.edgar import dedupe_min_filed, fetch_companyfacts, rows_from_companyfacts_payload
 from signal4orge.extract.feature_panel import write_quarterly_feature_panel
@@ -162,7 +162,7 @@ def load_universe(path) -> pd.DataFrame:
 
 def _cap_candidates(universe: pd.DataFrame) -> pd.DataFrame:
     """Keep names whose last cap, or latest close times shares, can reach $2 billion."""
-    from research.midlarge_return_rank import CAP_FLOOR
+    from signal4orge.universe import CAP_FLOOR
 
     caps = _latest_caps()
     implied = _implied_caps(universe)

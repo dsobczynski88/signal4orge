@@ -13,7 +13,6 @@ import numpy as np
 import pandas as pd
 
 from signal4orge.exceptions import Signal4orgeError
-from signal4orge.extract.feature_panel import nowcast_feature_panel_name
 from signal4orge.extract.features.timepoint import QuarterRef, next_quarter
 from signal4orge.model.spec import PANEL_FEATURES, ModelSpec, feature_columns
 
@@ -25,9 +24,8 @@ RETURN_CLIP = (-1.0, 5.0)
 TARGET = "y_goldmine"
 
 _BUILD_COMMANDS = (
-    "uv run python -m research.landmine.prepare",
-    "uv run python -m research.landmine.labels",
-    "uv run python -m research.landmine.size_features",
+    "uv run python -m signal4orge.labels",
+    "uv run python -m signal4orge.size_features",
 )
 _REQUIRED_FILES = (
     "panel.parquet",
@@ -50,7 +48,7 @@ def split_correction_validated(path: Path | None = None) -> bool:
     if "split_correction_validated" not in payload:
         raise Signal4orgeError(
             f"{validation} has no split_correction_validated flag. Rebuild it with "
-            f"`{_BUILD_COMMANDS[2]}`."
+            f"`{_BUILD_COMMANDS[1]}`."
         )
     return bool(payload["split_correction_validated"])
 
@@ -76,7 +74,7 @@ def load_frame(path: Path | None = None) -> pd.DataFrame:
             fixed = f"{column}_fixed"
             if fixed not in frame.columns:
                 raise Signal4orgeError(
-                    f"size_features.parquet has no {fixed} column. Rebuild it with `{_BUILD_COMMANDS[2]}`."
+                    f"size_features.parquet has no {fixed} column. Rebuild it with `{_BUILD_COMMANDS[1]}`."
                 )
             frame[f"{column}_panel"] = frame[column]
             frame[column] = frame[fixed]
@@ -102,7 +100,8 @@ def load_live_features(
     Reads ``data/raw/<post>/quarterly_feature_panel_*.parquet``. A missing file
     returns an empty frame. ``load_frame()`` is unchanged and still reads derived.
     """
-    from research.midlarge_return_rank import CAP_FLOOR
+    from signal4orge.extract.feature_panel import nowcast_feature_panel_name
+    from signal4orge.universe import CAP_FLOOR
 
     token = post_quarter.strip().upper()
     year = int(token[:4])
@@ -135,7 +134,7 @@ def load_live_features(
 
 def midlarge_mask(rows: pd.DataFrame) -> pd.Series:
     """Fresh NYSE and Nasdaq names worth at least $2 billion."""
-    from research.midlarge_return_rank import CAP_FLOOR, LISTINGS, TRAIN_START_YEAR
+    from signal4orge.universe import CAP_FLOOR, LISTINGS, TRAIN_START_YEAR
 
     if "market_cap" in rows.columns:
         cap = pd.to_numeric(rows["market_cap"], errors="coerce")
@@ -153,7 +152,7 @@ def midlarge_mask(rows: pd.DataFrame) -> pd.Series:
 
 def attach_listings(frame: pd.DataFrame, listings: pd.DataFrame) -> pd.DataFrame:
     """Join the current SEC exchange onto each ticker."""
-    from research.landmine_report_v3 import canon
+    from signal4orge.universe import canon
 
     rows = frame.copy()
     rows["ticker"] = rows["ticker"].map(canon)
@@ -170,7 +169,7 @@ def add_sector(
     When `sector_columns` is given, the same dummy columns are kept, and a
     sector that was absent at fit time is left as all zeros.
     """
-    from research.landmine_report_v3 import SECTORS, canon, load_sectors
+    from signal4orge.universe import SECTORS, canon, load_sectors
 
     labels = load_sectors(SECTORS) if sectors is None else sectors
     out = universe.copy()
@@ -198,7 +197,7 @@ def add_sector(
 
 def add_goldmine_label(universe: pd.DataFrame) -> pd.DataFrame:
     """Top 10% of realized return inside each quarter of this $2 billion universe."""
-    from research.midlarge_return_rank import MIN_NAMES
+    from signal4orge.universe import MIN_NAMES
 
     out = universe.copy()
     known = out["forward_return"].notna()
@@ -214,7 +213,7 @@ def add_goldmine_label(universe: pd.DataFrame) -> pd.DataFrame:
 
 def labeled_universe(frame: pd.DataFrame | None = None, listings: pd.DataFrame | None = None) -> pd.DataFrame:
     """Mid-large rows that have a realized return, with the goldmine label."""
-    from research.midlarge_return_rank import load_listings
+    from signal4orge.universe import load_listings
 
     rows = load_frame() if frame is None else frame
     listed = attach_listings(rows, load_listings() if listings is None else listings)
@@ -225,22 +224,22 @@ def labeled_universe(frame: pd.DataFrame | None = None, listings: pd.DataFrame |
 
 
 def goldmine_spec(features: tuple[str, ...], sector_names: list[str]) -> ModelSpec:
-    """Goldmine model: B4 features plus the one-hot sector columns."""
-    return ModelSpec(name="goldmine", features=tuple(features) + tuple(sector_names))
+    """Goldmine model: the 39 inputs plus the one-hot sector columns."""
+    return ModelSpec(name="goldmine-logit-l1", features=tuple(features) + tuple(sector_names))
 
 
 def prepare_training_frame() -> tuple[pd.DataFrame, ModelSpec, list[str], tuple[str, ...]]:
-    """Labeled mid-large training table, goldmine spec, sector dummies, and B4 features.
+    """Labeled mid-large training table, goldmine spec, sector dummies, and feature names.
 
     Goldmine training, the walk-forward study, and any later fit that must see
     the same rows and columns call this. ``load_frame()`` returns the full
     derived panel. Goldmine training uses a narrower table: fresh NYSE and
     Nasdaq names worth at least $2 billion, with a realized return, a
-    within-universe top-10% label, and one-hot Yahoo sector on top of the B4
-    features.
+    within-universe top-10% label, and one-hot Yahoo sector on top of the
+    goldmine inputs.
 
     Returns the labeled rows, the goldmine ``ModelSpec``, the sector dummy
-    names, and the B4 feature names.
+    names, and the goldmine feature names.
     """
     features = feature_columns(split_correction_validated())
     universe = labeled_universe()
@@ -257,5 +256,5 @@ def _require_files(directory: Path, names: tuple[str, ...]) -> None:
         return
     commands = ", ".join(f"`{command}`" for command in _BUILD_COMMANDS)
     raise Signal4orgeError(
-        f"Missing {', '.join(missing)} under {directory}. Build the derived files from the CSVs with {commands}."
+        f"Missing {', '.join(missing)} under {directory}. Place the labeled history there, or rebuild labels and size features with {commands}."
     )

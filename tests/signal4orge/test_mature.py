@@ -2,7 +2,7 @@
 
 import pandas as pd
 
-from research.landmine import config
+from signal4orge import paths as config
 from signal4orge.pipeline.mature_pipeline import MaturePipeline
 
 
@@ -44,8 +44,8 @@ def test_mature_appends_raw_files_and_rebuilds(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "FACTS_PARQUET", derived / "fundamentals_facts.parquet")
     monkeypatch.setattr("signal4orge.pipeline.mature_pipeline.quarter_dir", lambda quarter: raw)
     called = []
-    monkeypatch.setattr("research.landmine.labels.main", lambda: called.append("labels"))
-    monkeypatch.setattr("research.landmine.size_features.main", lambda: called.append("size"))
+    monkeypatch.setattr("signal4orge.labels.main", lambda: called.append("labels"))
+    monkeypatch.setattr("signal4orge.size_features.main", lambda: called.append("size"))
 
     MaturePipeline().run("2024Q2")
     panel = pd.read_parquet(derived / "panel.parquet")

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from research.landmine import config
+from signal4orge import paths as config
 from signal4orge.exceptions import Signal4orgeError
 from signal4orge.extract.run import _materialize_facts, parse_quarter, quarter_dir
 
@@ -46,7 +46,7 @@ class MaturePipeline:
             _FACT_KEYS,
             columns=_FACT_COLUMNS,
         )
-        from research.landmine import labels, size_features
+        from signal4orge import labels, size_features
 
         labels.main()
         size_features.main()

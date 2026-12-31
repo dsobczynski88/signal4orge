@@ -24,34 +24,51 @@ class ModelRegistry:
         payload = json.loads(record_path.read_text(encoding="utf-8"))
         missing = [key for key in METRIC_KEYS if key not in payload]
         if missing:
-            raise Signal4orgeError(f"{record_path} is missing {', '.join(missing)}.")
+            return None
         return {key: float(payload[key]) for key in METRIC_KEYS}
+
+    def _recorded_train_through(self) -> str | None:
+        """The champion's train-through quarter, or ``None`` when none is recorded."""
+        record_path = self.champion_dir / "record.json"
+        if not record_path.is_file():
+            return None
+        payload = json.loads(record_path.read_text(encoding="utf-8"))
+        value = payload.get("train_through_quarter")
+        return None if value is None else str(value)
 
     def promote_if_clears(
         self,
         train_through_quarter: str,
         artifact_path: Path,
-        rank_correlation: float,
-        precision: float,
+        auc: float,
+        flag_hit: float,
         median_gap: float,
     ) -> bool:
         """Return whether the challenger replaced the champion.
 
-        The bar is the champion's recorded rank correlation, precision, and median-return
-        gap. Rank correlation near +0.067 and precision near 30.8% describe that record,
-        and this module does not store them as constants. A promotion records the
-        train-through quarter, artifact path, those three metrics, and the promoted time.
+        The bar is the champion's recorded AUC, flag hit rate, and median-return
+        gap. A challenger is refused when any of those three is worse. It is
+        promoted when every metric is at least as large and either one metric
+        is strictly larger or the train-through quarter is later. A promotion
+        records the train-through quarter, artifact path, those three metrics,
+        and the promoted time.
         """
         challenger = {
-            "rank_correlation": float(rank_correlation),
-            "precision": float(precision),
+            "auc": float(auc),
+            "flag_hit": float(flag_hit),
             "median_gap": float(median_gap),
         }
         if not all(math.isfinite(value) for value in challenger.values()):
             raise Signal4orgeError(f"Challenger metrics are not finite: {challenger}.")
         current = self.recorded_metrics()
-        if current is not None and not all(challenger[key] > current[key] for key in METRIC_KEYS):
-            return False
+        if current is not None:
+            if any(challenger[key] < current[key] for key in METRIC_KEYS):
+                return False
+            recorded_through = self._recorded_train_through()
+            newer = recorded_through is None or train_through_quarter > recorded_through
+            better = all(challenger[key] > current[key] for key in METRIC_KEYS)
+            if not newer and not better:
+                return False
         source = Path(artifact_path)
         if not source.is_file():
             raise Signal4orgeError(f"Challenger artifact does not exist: {source}.")

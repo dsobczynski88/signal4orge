@@ -1,7 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [string]$Quarter,
-    [switch]$Report
+    [string]$Quarter
 )
 
 $ErrorActionPreference = "Stop"
@@ -17,6 +16,5 @@ if (Test-Path (Join-Path $Root ".env")) {
 }
 
 uv run signal4orge extract --quarter $Quarter
-if ($Report) {
-    uv run python -m research.reports.goldmine.report_v5
-}
+uv run signal4orge score --quarter $Quarter
+

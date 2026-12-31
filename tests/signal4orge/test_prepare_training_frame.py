@@ -79,14 +79,14 @@ def test_prepare_training_frame_drops_unlabeled_rows(monkeypatch):
 
     monkeypatch.setattr("signal4orge.data.frame.load_frame", lambda: frame)
     monkeypatch.setattr("signal4orge.data.frame.split_correction_validated", lambda: True)
-    monkeypatch.setattr("research.midlarge_return_rank.load_listings", lambda: listings)
-    monkeypatch.setattr("research.landmine_report_v3.load_sectors", lambda path: sectors)
+    monkeypatch.setattr("signal4orge.universe.load_listings", lambda: listings)
+    monkeypatch.setattr("signal4orge.universe.load_sectors", lambda path: sectors)
 
     train, spec, sector_names, features = prepare_training_frame()
     assert list(train["ticker"]) == tickers
     assert pd.api.types.is_float_dtype(train[TARGET])
     assert train[TARGET].notna().all()
-    assert spec.name == "goldmine"
+    assert spec.name == "goldmine-logit-l1"
     assert features == feature_columns(True)
     assert sector_names == ["sector_Technology"]
     assert spec.features == tuple(features) + tuple(sector_names)

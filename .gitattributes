@@ -1,3 +1,1 @@
-# Study notes, notebooks, and the generated report are not the application.
-# GitHub Linguist skips vendored paths when it draws the language bar.
-research/** linguist-vendored
+# Application source is src/signal4orge and app/.

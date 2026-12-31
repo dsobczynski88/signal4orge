@@ -3,27 +3,31 @@
 | Command | Result |
 |---|---|
 | `uv run signal4orge extract --quarter 2026Q3` | Daily live pull for the 2026Q4 nowcast. Merges newly filed $2 billion names into `data/raw/2026Q3/`. |
-| `uv run python -m research.reports.goldmine.report_v5` | Writes `research/reports/goldmine/goldmine_report_v5.html`. The live quarter is scored from `load_live_features("2026Q3")`. |
-| `uv run python -m research.reports.goldmine.report_v5 --serve` | Writes the HTML and serves it at `http://127.0.0.1:8767/`. |
+| `uv run signal4orge score --quarter 2026Q3` | Scores fresh NYSE and Nasdaq $2 billion names with `models/champion/model.joblib` and writes `data/goldmine/scores/2026Q4.parquet`. Does not refit. |
+| `uv run signal4orge train` | Evaluates the newest finished quarter, then saves a serving fit on all completed quarters before the live nowcast. Promotes the champion if it clears. |
 | `uv run signal4orge mature --quarter 2026Q3` | After the nowcast quarter ends, folds that raw quarter into derived and rebuilds labels and size features. |
-| `uv run python -m research.reports.goldmine.study` | Walk-forward scores, tables, and `research/reports/goldmine/model.joblib`. Reads `data/derived/` through `load_frame()`. |
-| `powershell -File scripts/run_extract.ps1 -Quarter 2026Q3 -Report` | Task Scheduler entry: extract, then rebuild the ranking report. |
-| `uv run python -m research.landmine.recompute_fundamentals` | Rebuild 2012+ panel fundamentals and the filing overlay from the local EDGAR facts. Does not copy `feature_panel.csv`. |
-| `uv run python -m research.landmine.labels` | Rebuild `forward_return` from bars after a fundamentals rewrite or a mature fold. |
-| `uv run python -m research.landmine.size_features` | Rebuild size columns and the split-corrected book-to-market and earnings yield. |
+| `powershell -File scripts/run_extract.ps1 -Quarter 2026Q3` | Task Scheduler entry: extract, then score, for the same post quarter. |
+| `uv run uvicorn app.main:app --host 127.0.0.1 --port 8000` | Serves the local read API. It reads saved scores and Analyze notes. It does not score. |
+| `uv run python -m signal4orge.labels` | Rebuild `forward_return` from bars after a mature fold. `mature` already runs this. |
+| `uv run python -m signal4orge.size_features` | Rebuild size columns and the split-corrected book-to-market and earnings yield. `mature` already runs this. |
 
-The study reads `data/derived/` and the SEC exchange list. After a fundamentals rebuild or a mature fold, rerun the study if the restored rows should enter training. The live report keeps scoring the raw nowcast panel. Scoring does not refit.
+The `--quarter` flag on extract and score is the post quarter. Extracting or scoring `2026Q3` fills or ranks the 2026Q4 nowcast.
 
-## Notebooks
+Train and score read `data/derived/` and the packaged SEC exchange list. After a mature fold, rerun `signal4orge train` if that finished quarter should enter the champion. Package scoring does not refit.
 
-Run from the repo root:
+## Read API
 
-- `notebooks/01_eda_goldmine.ipynb` — EDA on today's prep. Extra cleaning ideas are marked as currently not part of the data prep pipeline.
-- `notebooks/02_goldmine_prep_and_models.ipynb` — Applies those extras, scores logistic regression against B4, and records whether the extras helped.
+Start the API, then read saved files. A missing quarter or ticker is a not-found response.
 
-The prep-recommendation decision after that notebook is [research/docs/goldmine-prep-recommendations.md](../research/docs/goldmine-prep-recommendations.md).
-- `research/reports/goldmine/notebooks/01_universe_and_label.ipynb`
-- `research/reports/goldmine/notebooks/02_features_and_one_fold.ipynb`
-- `research/reports/goldmine/notebooks/03_walk_forward_and_capability.ipynb`
+| Call | Result |
+|---|---|
+| `GET /health` | `{"status": "ok"}` |
+| `GET /goldmine/scores?quarter=2026Q4` | Saved scores for that nowcast quarter |
+| `GET /goldmine/scores/{ticker}?quarter=2026Q4` | One saved score |
+| `GET /goldmine/analyze?quarter=2026Q4` | Saved Analyze notes for that quarter |
+| `GET /goldmine/analyze/{ticker}?quarter=2026Q4` | One saved Analyze note |
+| `POST /goldmine/analyze` | Writes a note the first time for that ticker and quarter, then returns the saved note. Body: `{"ticker":"AAA","quarter":"2026Q4"}` |
 
-The daily landing path is [research/docs/daily-pull.md](../research/docs/daily-pull.md). The 2012+ fundamentals repair is [research/docs/fundamentals-rebuild.md](../research/docs/fundamentals-rebuild.md).
+Automatic Analyze after the daily score job is not in this cut.
+
+The daily landing path is [user-guide.md](user-guide.md). Setup, local artifacts, and the production gap are in the [README](../README.md).

@@ -23,8 +23,9 @@ class TrainPipeline:
         """Run the trainer, then the registry.
 
         Startup calls ``configure_logging``. ``ModelTrainer.initiate_model_trainer``
-        returns the newest quarter's holdout metrics, and ``save_object`` writes the
-        challenger. ``ModelRegistry.promote_if_clears`` is the only following call.
+        returns the newest quarter's holdout metrics and a serving fit on every
+        completed quarter, and ``save_object`` writes the challenger.
+        ``ModelRegistry.promote_if_clears`` is the only following call.
         The caller runs this after maturity. This runner does not extract, score,
         mature, or call the read API.
         """
@@ -42,8 +43,8 @@ class TrainPipeline:
         promoted = registry.promote_if_clears(
             trainer.train_through_quarter,
             artifact_path,
-            holdout_metrics["rank_correlation"],
-            holdout_metrics["precision"],
+            holdout_metrics["auc"],
+            holdout_metrics["flag_hit"],
             holdout_metrics["median_gap"],
         )
         logger.info(

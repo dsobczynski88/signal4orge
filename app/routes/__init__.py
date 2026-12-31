@@ -1,13 +1,11 @@
-"""Read routes for health, scores, and the monitor summary.
+"""Read routes for health, goldmine scores, and saved Analyze notes.
 
-Each route module adds its function to this package when that module is created.
-``GET /health`` answers without a database session. Score and monitor routes
-receive the request session from ``get_db`` and return a schema from
-``app.schemas``. No route calls a job runner.
+``GET /health`` answers without a database session. Score and Analyze routes
+read files under ``data/goldmine/``. No route calls a job runner.
 """
 
+from app.routes.analyze import note_for_ticker, notes_for_quarter
 from app.routes.health import health
-from app.routes.monitor import monitor
 from app.routes.scores import score_for_ticker, scores_for_quarter
 
-__all__ = ["health", "monitor", "score_for_ticker", "scores_for_quarter"]
+__all__ = ["health", "note_for_ticker", "notes_for_quarter", "score_for_ticker", "scores_for_quarter"]

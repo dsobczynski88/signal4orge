@@ -3,33 +3,47 @@ from dataclasses import dataclass
 
 @dataclass
 class Score:
-    """One company's served score for a quarter on ``GET /scores``.
-
-    ``ticker`` is ``PredictionLog.company``. ``weak_flag`` is the current flag.
-    ``pending`` is true until that prediction has an outcome.
-    """
+    """One company's served goldmine score for a quarter."""
 
     ticker: str
     quarter: str
+    timepoint_a: str | None
     score: float
-    weak_flag: bool
+    rank: int
+    goldmine_flag: bool
+    score_band: int | None
     model_version: str
+    as_of: str
     pending: bool
 
 
 @dataclass
 class TickerScore:
-    """The served score for one ticker on ``GET /scores/{ticker}``.
-
-    ``ticker`` is ``PredictionLog.company``. The fields match ``Score``.
-    """
+    """The served goldmine score for one ticker. The fields match ``Score``."""
 
     ticker: str
     quarter: str
+    timepoint_a: str | None
     score: float
-    weak_flag: bool
+    rank: int
+    goldmine_flag: bool
+    score_band: int | None
     model_version: str
+    as_of: str
     pending: bool
+
+
+@dataclass
+class AnalyzeNote:
+    """One saved Analyze note for a ticker and quarter."""
+
+    ticker: str
+    quarter: str
+    conclusion: str
+    sources: list[dict[str, str]]
+    analyzed_at: str
+    score: float | None
+    goldmine_flag: bool | None
 
 
 @dataclass

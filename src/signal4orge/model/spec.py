@@ -1,15 +1,17 @@
-"""Frozen B4 model: gradient-boosted trees plus an isotonic map.
+"""Goldmine logistic model: L1 logistic regression after clip, fill, and scale.
 
-The feature list and tree settings are the ones the landmine study froze.
-This module does not read files and does not import the study.
+The feature list is the 39 goldmine inputs. Training adds one-hot Yahoo sector.
+Clip bounds, medians, and scales are fit on the training rows only. This module
+does not read files and does not import the study.
 """
 
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import HistGradientBoostingClassifier
-from sklearn.isotonic import IsotonicRegression
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
 
 from signal4orge.exceptions import Signal4orgeError
 
@@ -58,28 +60,62 @@ SIZE_FEATURES = (
 )
 SPLIT_DEPENDENT_SIZE_FEATURES = ("log_market_cap", "log_price", "price_under_5", "turnover_60d")
 
-TARGET = "y_bottom10"
-SCORE_QUARTER = "2026Q3"
-CALIBRATION_QUARTERS = 4
-METRIC_KEYS = ("rank_correlation", "precision", "median_gap")
-HGB_PARAMS = {
-    "max_iter": 300,
-    "learning_rate": 0.05,
-    "max_leaf_nodes": 31,
-    "min_samples_leaf": 200,
-    "l2_regularization": 1.0,
+TARGET = "y_goldmine"
+METRIC_KEYS = ("auc", "flag_hit", "median_gap")
+LOGIT_PARAMS = {
+    "C": 0.2,
+    "l1_ratio": 1.0,
+    "solver": "saga",
+    "max_iter": 2000,
     "random_state": 0,
 }
 
 
+class ClipImputeScale(BaseEstimator, TransformerMixin):
+    """Clip at the training 1st/99th percentiles, fill with the training median, standardize.
+
+    With ``missing_flags`` the output also carries one 0/1 column per input saying the
+    value was missing.
+    """
+
+    def __init__(self, missing_flags: bool = True) -> None:
+        self.missing_flags = missing_flags
+
+    def fit(self, X, y=None):
+        x = np.asarray(X, dtype=float)
+        self.lo_ = np.nanpercentile(x, 1, axis=0)
+        self.hi_ = np.nanpercentile(x, 99, axis=0)
+        clipped = np.clip(x, self.lo_, self.hi_)
+        self.median_ = np.nanmedian(clipped, axis=0)
+        self.median_ = np.where(np.isnan(self.median_), 0.0, self.median_)
+        self.lo_ = np.where(np.isnan(self.lo_), 0.0, self.lo_)
+        self.hi_ = np.where(np.isnan(self.hi_), 0.0, self.hi_)
+        filled = np.where(np.isnan(clipped), self.median_, clipped)
+        self.mean_ = filled.mean(axis=0)
+        self.std_ = filled.std(axis=0)
+        self.std_[self.std_ == 0] = 1.0
+        return self
+
+    def transform(self, X):
+        x = np.asarray(X, dtype=float)
+        missing = np.isnan(x)
+        clipped = np.clip(x, self.lo_, self.hi_)
+        filled = np.where(missing, self.median_, clipped)
+        scaled = (filled - self.mean_) / self.std_
+        if self.missing_flags:
+            return np.hstack([scaled, missing.astype(float)])
+        return scaled
+
+
 @dataclass(frozen=True)
 class ModelSpec:
-    """The frozen model: its name, the columns it reads, and that it is calibrated."""
+    """The goldmine logistic model: its name and the columns it reads."""
 
     name: str
     features: tuple[str, ...]
-    kind: str = "hgb"
-    calibrated: bool = True
+    kind: str = "logit"
+    calibrated: bool = False
+    missing_flags: bool = True
 
 
 def feature_columns(split_correction_validated: bool) -> tuple[str, ...]:
@@ -91,9 +127,9 @@ def feature_columns(split_correction_validated: bool) -> tuple[str, ...]:
     return PANEL_FEATURES + size
 
 
-def b4_spec(split_correction_validated: bool) -> ModelSpec:
-    """B4 on the feature columns selected by the split-correction flag."""
-    return ModelSpec(name="B4", features=feature_columns(split_correction_validated))
+def goldmine_logit_spec(features: tuple[str, ...]) -> ModelSpec:
+    """L1 logistic regression on the goldmine inputs."""
+    return ModelSpec(name="goldmine-logit-l1", features=tuple(features))
 
 
 def quarter_index(label: str) -> int:
@@ -107,55 +143,41 @@ def quarter_label(quarter_id: int) -> str:
     return f"{quarter_id // 4}Q{quarter_id % 4 + 1}"
 
 
-def flag_riskiest_fifth(scores: pd.Series) -> pd.Series:
-    """True for the highest fifth of scores in this set. A higher score is a weaker name."""
-    return scores.rank(method="average", pct=True) > 0.8
+def flag_goldmine(scores: pd.Series) -> pd.Series:
+    """True for the highest score tenth. A score sitting exactly on 0.90 stays unflagged."""
+    return scores.rank(method="average", pct=True) > 0.9
 
 
-def _fit(spec: ModelSpec, frame: pd.DataFrame, target: str) -> HistGradientBoostingClassifier:
-    model = HistGradientBoostingClassifier(**HGB_PARAMS)
-    model.fit(frame[list(spec.features)], frame[target].astype(int))
+def make_estimator(spec: ModelSpec) -> Pipeline:
+    """Clip-impute-scale, then L1 logistic regression."""
+    if spec.kind != "logit":
+        raise Signal4orgeError(f"The goldmine model is logistic regression, not {spec.kind!r}.")
+    return Pipeline(
+        [
+            ("prep", ClipImputeScale(missing_flags=spec.missing_flags)),
+            ("logit", LogisticRegression(**LOGIT_PARAMS)),
+        ]
+    )
+
+
+def fit_model(spec: ModelSpec, train: pd.DataFrame, target: str, test_start_q: int | None = None) -> Pipeline:
+    """Fit the goldmine logistic pipeline on ``train``.
+
+    ``test_start_q`` is accepted so walk-forward callers can keep the same signature.
+    The logistic score is uncalibrated.
+    """
+    del test_start_q
+    missing = [name for name in spec.features if name not in train.columns]
+    if missing:
+        raise Signal4orgeError(f"Training rows are missing {', '.join(missing)}.")
+    model = make_estimator(spec)
+    model.fit(train[list(spec.features)], train[target].astype(int))
     return model
 
 
-def _proba(model: HistGradientBoostingClassifier, spec: ModelSpec, frame: pd.DataFrame) -> np.ndarray:
+def predict(model: Pipeline, spec: ModelSpec, frame: pd.DataFrame) -> np.ndarray:
+    """Uncalibrated probability of a top-tenth goldmine finish."""
+    missing = [name for name in spec.features if name not in frame.columns]
+    if missing:
+        raise Signal4orgeError(f"Score rows are missing {', '.join(missing)}.")
     return model.predict_proba(frame[list(spec.features)])[:, 1]
-
-
-def fit_model(
-    spec: ModelSpec, train: pd.DataFrame, target: str, test_start_q: int
-) -> tuple[HistGradientBoostingClassifier, IsotonicRegression | None]:
-    """Fit B4 on ``train``. A calibrated spec returns the refit model and an isotonic map.
-
-    ``test_start_q`` is the first quarter being held out. The map is fit on the last
-    four training quarters, using scores from a model that has not seen those quarters.
-    The returned model is then refit on all of ``train``.
-    """
-    if spec.kind != "hgb":
-        raise Signal4orgeError(f"B4 is a gradient-boosted tree model, not {spec.kind!r}.")
-    model = _fit(spec, train, target)
-    if not spec.calibrated:
-        return model, None
-    calib_mask = train["now_q"] >= test_start_q - CALIBRATION_QUARTERS
-    if not bool(calib_mask.any()) or not bool((~calib_mask).any()):
-        raise Signal4orgeError(
-            "Calibration needs labeled rows both inside and before the last 4 training quarters."
-        )
-    early = _fit(spec, train.loc[~calib_mask], target)
-    raw = _proba(early, spec, train.loc[calib_mask])
-    iso = IsotonicRegression(y_min=0.0, y_max=1.0, out_of_bounds="clip")
-    iso.fit(raw, train.loc[calib_mask, target].astype(int))
-    return model, iso
-
-
-def predict(
-    model: HistGradientBoostingClassifier,
-    iso: IsotonicRegression | None,
-    spec: ModelSpec,
-    frame: pd.DataFrame,
-) -> np.ndarray:
-    """Probability of landing in the worst 10% of the quarter. The isotonic map rescales it when present."""
-    scores = _proba(model, spec, frame)
-    if iso is None:
-        return scores
-    return iso.predict(scores)

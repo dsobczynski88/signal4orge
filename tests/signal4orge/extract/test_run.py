@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 
 import pandas as pd
 
-from research.landmine import config
+from signal4orge import paths as config
 from signal4orge.extract import run as extract_run
 from signal4orge.extract.feature_panel import nowcast_feature_panel_name
 from signal4orge.extract.run import extract_quarter

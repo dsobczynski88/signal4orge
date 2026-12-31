@@ -1,4 +1,4 @@
-"""One nowcast quarter of B4 inputs, built from that post quarter's raw files.
+"""One nowcast quarter of goldmine inputs, built from that post quarter's raw files.
 
 ``data/raw/2026Q3/panel.parquet`` already holds the 29 panel features for post
 quarter 2026Q3. This module adds the 10 size features from the quarter's bars
@@ -23,8 +23,8 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-from research.landmine import config
-from research.landmine.size_features import (
+from signal4orge import paths as config
+from signal4orge.size_features import (
     dollar_volume_features,
     infer_splits,
     market_cap_features,
@@ -120,7 +120,7 @@ def _assemble(panel: pd.DataFrame, folder: Path) -> pd.DataFrame:
     for name in feature_columns(True):
         if name not in frame.columns:
             frame[name] = np.nan
-    from research.midlarge_return_rank import CAP_FLOOR
+    from signal4orge.universe import CAP_FLOOR
 
     cap = pd.to_numeric(frame["market_cap"], errors="coerce")
     logged = pd.to_numeric(frame["log_market_cap"], errors="coerce")

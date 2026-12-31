@@ -6,7 +6,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from research.landmine import config
+from signal4orge import paths as config
 
 STATE_DIR = config.REPO_ROOT / "data" / "state"
 FAILED_PATH = STATE_DIR / "failed_extractions.jsonl"

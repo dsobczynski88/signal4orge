@@ -21,7 +21,7 @@ wheels/
 # Runtime logs
 logs/
 
-# Derived research data (Parquet built from the signalforge3 CSV dumps).
+# Local parquet history, live extracts, scores, and Analyze notes.
 # Anchored so src/signal4orge/data stays tracked.
 /data/
 
@@ -32,4 +32,20 @@ models/champion/*
 # Challenger weights written by the train job.
 models/challenger/
 
-# Alembic revisions are source. alembic/ stays tracked.
+# Local study notes and unused stubs. Copies may stay on disk.
+/research/
+/tests/research/
+/.cursor/plans/
+/pytest-out.txt
+/docker-compose.yml
+/alembic.ini
+/alembic/
+/src/signal4orge/db/
+/app/deps.py
+/app/routes/monitor.py
+/src/signal4orge/stages/data_ingestion.py
+/src/signal4orge/stages/data_transformation.py
+/src/signal4orge/stages/maturity.py
+/src/signal4orge/stages/monitor.py
+/.github/workflows/
+/docs/images/

@@ -4,4 +4,4 @@ def health() -> dict[str, str]:
     The response is ``{"status": "ok"}``. This route does not open a database
     session and does not call a job runner.
     """
-    raise NotImplementedError
+    return {"status": "ok"}

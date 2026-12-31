@@ -1,26 +1,23 @@
-"""Read API for the current flag, the model version, and the monitor totals.
+"""Read API for saved goldmine scores and Analyze notes.
 
-Schemas, request dependencies, and route modules are exported from this package
-as they are created. A request reads ``prediction_log``, ``outcome``, and the
-promoted registry row through ``signal4orge.db``. It does not score, train, or
-call a job runner.
+A request reads files under ``data/goldmine/``. It does not score, train, or
+call a job runner. ``POST /goldmine/analyze`` writes a note the first time.
 """
 
-from app.deps import get_db
 from app.main import create_app
+from app.routes.analyze import note_for_ticker, notes_for_quarter
 from app.routes.health import health
-from app.routes.monitor import monitor
 from app.routes.scores import score_for_ticker, scores_for_quarter
-from app.schemas import MonitorSummary, Score, TickerScore
+from app.schemas import AnalyzeNote, Score, TickerScore
 
 __all__ = [
-    "MonitorSummary",
+    "AnalyzeNote",
     "Score",
     "TickerScore",
     "create_app",
-    "get_db",
     "health",
-    "monitor",
+    "note_for_ticker",
+    "notes_for_quarter",
     "score_for_ticker",
     "scores_for_quarter",
 ]

@@ -1,7 +1,7 @@
 [project]
 name = "signal4orge"
 version = "0.1.0"
-description = "Quarterly stock ranker. B4 scores the chance a stock finishes in the worst 10% of the quarter, and the report flags the highest tenth of those scores."
+description = "Quarterly goldmine ranker. L1 logistic regression scores the chance a $2 billion name finishes in the top 10% of that universe, and scoring flags the highest tenth of those scores."
 readme = "README.md"
 requires-python = ">=3.12"
 authors = [
@@ -16,8 +16,10 @@ dependencies = [
     "numpy>=2.1",
     "pandas>=2.2",
     "pyarrow>=26.0.1",
+    "fastapi>=0.115",
     "python-dotenv>=1.2.4",
     "scikit-learn>=1.6",
+    "uvicorn>=0.32",
     "scipy>=1.18.1",
     "seaborn>=0.13",
     "tavily-python>=0.8.5",
@@ -37,9 +39,13 @@ native-tls = true
 [tool.hatch.build.targets.wheel]
 packages = ["src/signal4orge"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"src/signal4orge/resources/exchanges.csv" = "signal4orge/resources/exchanges.csv"
+"src/signal4orge/resources/yahoo_sectors.csv" = "signal4orge/resources/yahoo_sectors.csv"
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
-testpaths = ["tests"]
+testpaths = ["tests/signal4orge", "tests/app"]
 
 [dependency-groups]
 dev = [

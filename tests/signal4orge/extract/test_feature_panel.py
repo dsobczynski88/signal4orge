@@ -1,4 +1,4 @@
-"""The nowcast feature file is the 39-column B4 input for that quarter."""
+"""The nowcast feature file is the 39-column goldmine input for that quarter."""
 
 import json
 from datetime import timedelta
@@ -6,7 +6,7 @@ from datetime import timedelta
 import numpy as np
 import pandas as pd
 
-from research.landmine import config
+from signal4orge import paths as config
 from signal4orge.extract.feature_panel import nowcast_feature_panel_name, write_quarterly_feature_panel
 from signal4orge.model.spec import feature_columns
 

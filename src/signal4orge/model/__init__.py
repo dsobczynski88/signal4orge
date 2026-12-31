@@ -1,19 +1,21 @@
-"""The production model. The landmine study is not imported here."""
+"""The production goldmine logistic model."""
 
 from signal4orge.model.spec import (
     TARGET,
+    ClipImputeScale,
     ModelSpec,
-    b4_spec,
     feature_columns,
     fit_model,
+    goldmine_logit_spec,
     predict,
 )
 
 __all__ = [
     "TARGET",
+    "ClipImputeScale",
     "ModelSpec",
-    "b4_spec",
     "feature_columns",
     "fit_model",
+    "goldmine_logit_spec",
     "predict",
 ]
